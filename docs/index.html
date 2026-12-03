@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Field Attendance: selfie and GPS attendance for field staff</title>
-<meta name="description" content="Your staff check in with a selfie and GPS location. You get a monthly Excel attendance register. 10 days free, then plans from ₹150 a month, paid by UPI.">
+<meta name="description" content="Your staff check in with a selfie and GPS location. You get a monthly Excel attendance register. 10 days free, then ₹80 per employee a month, paid by UPI.">
 <meta name="theme-color" content="#F1F5F2">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Field Attendance: see who checked in, and from where">
-<meta property="og:description" content="Selfie and GPS attendance for field and site staff. Monthly Excel register. 10 days free, then plans from ₹150 a month.">
+<meta property="og:description" content="Selfie and GPS attendance for field and site staff. Monthly Excel register. 10 days free, then ₹80 per employee a month.">
 <meta property="og:image" content="https://sushilaengineeringw-creator.github.io/FieldAttendance_App_v3.2_Google/og-image.png">
 <link rel="icon" href="icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -115,6 +115,9 @@ legend{padding:0;font-weight:600;margin-bottom:8px}
 .segopt input:checked+span{background:var(--ink);color:#fff}
 .segopt input:focus-visible+span{outline:3px solid var(--pen);outline-offset:-3px}
 .plans{margin-top:22px;max-width:34em}
+.empbox{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 16px;margin-top:10px;background:#fff;border:1.5px solid var(--rule);border-radius:8px;font-weight:600}
+.empbox input{width:6.5em;font:700 1.3rem "Familjen Grotesk",system-ui,sans-serif;padding:8px 10px;border:1.5px solid var(--rule);border-radius:8px;text-align:right}
+.empbox input:focus-visible{outline:3px solid var(--pen);outline-offset:2px}
 .plan{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;padding:16px;margin-top:10px;background:#fff;border:1.5px solid var(--rule);border-radius:8px;cursor:pointer}
 .plan.on{border-color:var(--pen);background:var(--pen-tint)}
 .plan input{width:20px;height:20px;margin:0;accent-color:var(--pen)}
@@ -175,7 +178,7 @@ footer .links{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:10px}
           <a class="btn alt" href="#buy">Start 10-day free trial</a>
           <a class="btn alt" href="#plans">See plans and prices</a>
         </div>
-        <p class="fine">Now on Google Play for Android phones. 10 days free for up to 5 staff, then plans from ₹150 a month, paid by UPI.</p>
+        <p class="fine">Now on Google Play for Android phones. 10 days free for up to 5 staff, then ₹80 per employee a month, paid by UPI.</p>
       </div>
 
       <div>
@@ -227,14 +230,15 @@ footer .links{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:10px}
 <section class="sec" id="plans" aria-labelledby="ph">
   <div class="wrap">
     <h2 id="ph">Plans and prices</h2>
-    <p class="intro">Choose your staff size and how long you want to pay for. Prices are in rupees. Taxes, if applicable, are extra. Every new company gets 10 days free for up to 5 staff, and you can pay at any time during the trial. Staff includes managers.</p>
+    <p class="intro">You pay ₹80 for each employee for each month. Choose how many employees you have and how long you want to pay for: 6 months saves 5% and 12 months saves 10%. Prices are in rupees. Taxes, if applicable, are extra. Every new company gets 10 days free for up to 5 staff, and you can pay at any time during the trial. Staff includes managers.</p>
     <fieldset style="margin-top:22px">
       <legend>Pay for</legend>
       <div class="seg" id="periods"></div>
     </fieldset>
     <fieldset class="plans">
-      <legend>Staff size</legend>
-      <div id="planList"></div>
+      <legend>Number of employees</legend>
+      <label class="empbox" for="emp"><span>Employees, including managers</span><input id="emp" type="number" inputmode="numeric" min="1" max="500" value="10"></label>
+      <div id="planList" aria-live="polite"></div>
     </fieldset>
     <p class="more fine">Need something different, such as more than 500 staff? <a data-wa="Hello, I need a special plan for Field Attendance." href="#">Message us on WhatsApp</a>.</p>
   </div>
@@ -303,7 +307,7 @@ footer .links{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:10px}
       <details><summary>Does it need internet?</summary><div class="ans">Yes. Check-in and check-out need internet and GPS.</div></details>
       <details><summary>Where is my data kept?</summary><div class="ans">Records, photos and reports are stored in Google Drive and Google Sheets under our account, in a separate sheet and folders for each company. Read the <a href="privacy-policy.html">Privacy Policy</a> for details.</div></details>
       <details><summary>Can I stop paying?</summary><div class="ans">Yes. Do not renew. When a plan ends, attendance and reports switch off, and your records stay until you delete your company inside the app.</div></details>
-      <details><summary>How do I add more staff later?</summary><div class="ans">Pick a bigger plan on this page, pay the amount, and send us the screenshot. We switch you to the new plan.</div></details>
+      <details><summary>How do I add more staff later?</summary><div class="ans">Enter the new number of employees on this page, pay the amount, and send us the screenshot. We update your plan.</div></details>
       <details><summary>Is the app on Google Play?</summary><div class="ans">We are preparing the Google Play version. Until then, install the app from this page.</div></details>
     </div>
   </div>
@@ -333,17 +337,13 @@ const CFG = {
   UPI_NAME: "Sushila Engineering Works",     // name shown in the customer's UPI app
   WHATSAPP: "919284358304",                  // country code + number, no + or spaces
   EMAIL: "sales.sushilaengineering@gmail.com",
-  // price = rupees for 1 / 6 / 12 months, exactly as you want to charge. These must match the prices in the app's Owner screen.
-  PLANS: [
-    { id: "S", name: "Starter",    staff: 25,  staffText: "Up to 25 staff",  price: { 1: 150,  6: 800,   12: 1440 } },
-    { id: "G", name: "Growth",     staff: 50,  staffText: "Up to 50 staff",  price: { 1: 299,  6: 1600,  12: 2880 } },
-    { id: "B", name: "Business",   staff: 100, staffText: "Up to 100 staff", price: { 1: 499,  6: 2700,  12: 4800 } },
-    { id: "E", name: "Enterprise", staff: 500, staffText: "More than 100 staff", price: { 1: 2000, 6: 12000, 12: 24000 } }
-  ],
+  // price = employees x RATE x months, less the discount for the period. Change RATE or the disc values here.
+  RATE: 80,                                  // rupees per employee per month
+  MAX_EMP: 500,                              // above this, ask on WhatsApp
   PERIODS: [
-    { months: 1,  label: "1 month" },
-    { months: 6,  label: "6 months",  note: "Save up to 10%" },
-    { months: 12, label: "12 months", note: "Save 20%" }
+    { months: 1,  label: "1 month",   disc: 0 },
+    { months: 6,  label: "6 months",  disc: 0.05, note: "Save 5%" },
+    { months: 12, label: "12 months", disc: 0.10, note: "Save 10%" }
   ]
 };
 // ====== END ======
@@ -352,8 +352,8 @@ const $ = (s, r = document) => r.querySelector(s);
 const enc = encodeURIComponent;
 const rupees = n => "₹" + new Intl.NumberFormat("en-IN").format(Math.round(n));
 const UPI_READY = !/PASTE|YOUR/i.test(CFG.UPI_ID);
-let plan = CFG.PLANS[0], period = CFG.PERIODS[0];
-const priceOf = (p, per) => p.price[per.months], saveOf = (p, per) => Math.max(0, p.price[1] * per.months - p.price[per.months]);
+let emp = 10, period = CFG.PERIODS[0];
+const grossOf = per => emp * CFG.RATE * per.months, priceOf = per => Math.round(grossOf(per) * (1 - per.disc)), saveOf = per => grossOf(per) - priceOf(per);
 
 /* sample register */
 (function () {
@@ -392,30 +392,27 @@ function renderPeriods() {
   document.querySelectorAll("input[name=period]").forEach(r => r.addEventListener("change", () => { period = CFG.PERIODS[+r.value]; renderPlans(); update(); }));
 }
 function renderPlans() {
-  $("#planList").innerHTML = CFG.PLANS.map(p => {
-    const total = priceOf(p, period), per = total / period.months, save = saveOf(p, period);
-    return "<label class='plan" + (p === plan ? " on" : "") + "'><input type='radio' name='plan' value='" + p.id + "'" + (p === plan ? " checked" : "") + ">" +
-      "<span><span class='pn'>" + p.name + "</span><span class='ps'>" + p.staffText + "</span></span>" +
-      "<span class='pp'>" + rupees(total) + "<small>" + (period.months === 1 ? "a month" : rupees(per) + " a month" + (save ? ", save " + rupees(save) : "")) + "</small></span></label>";
-  }).join("");
-  document.querySelectorAll("input[name=plan]").forEach(r => r.addEventListener("change", () => { plan = CFG.PLANS.find(p => p.id === r.value); renderPlans(); update(); }));
+  const total = priceOf(period), per = total / period.months, save = saveOf(period);
+  $("#planList").innerHTML = "<div class='plan on'><span><span class='pn'>" + emp + (emp === 1 ? " employee" : " employees") + "</span><span class='ps'>" + rupees(CFG.RATE * (1 - period.disc)) + " per employee a month</span></span><span></span>" +
+    "<span class='pp'>" + rupees(total) + "<small>" + (period.months === 1 ? "a month" : rupees(per) + " a month" + (save ? ", save " + rupees(save) : "")) + "</small></span></div>" +
+    (emp >= CFG.MAX_EMP ? "<p class='fine' style='margin-top:10px'>Need more than " + CFG.MAX_EMP + " employees? Message us on WhatsApp for a special price.</p>" : "");
 }
 
 /* payment */
 const cleanId = () => $("#cid").value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
 function qrSvg(text) { const q = qrcode(0, "M"); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); }
 function update() {
-  const total = priceOf(plan, period), cid = cleanId();
-  $("#sum").textContent = plan.name + " plan, " + plan.staffText.toLowerCase() + ", for " + period.label + ".";
+  const total = priceOf(period), cid = cleanId();
+  $("#sum").textContent = emp + (emp === 1 ? " employee" : " employees") + " at " + rupees(CFG.RATE) + " per employee a month, for " + period.label + (period.disc ? " (" + Math.round(period.disc * 100) + "% off)" : "") + ".";
   $("#amt").textContent = rupees(total);
-  const note = "FA " + plan.name + " " + period.months + "m" + (cid ? " " + cid : "");
+  const note = "FA " + emp + "emp " + period.months + "m" + (cid ? " " + cid : "");
   const upi = "upi://pay?pa=" + enc(CFG.UPI_ID) + "&pn=" + enc(CFG.UPI_NAME) + "&am=" + total.toFixed(2) + "&cu=INR&tn=" + enc(note);
   if (UPI_READY) {
     $("#payBtn").href = upi; $("#payBtn").textContent = "Pay " + rupees(total) + " with UPI app";
     const svg = qrSvg(upi); $("#qr1").innerHTML = svg; $("#qr2").innerHTML = svg;
     $("#upiText").textContent = CFG.UPI_ID;
   }
-  $("#waBtn").href = waLink("Hello, I want the " + plan.name + " plan (" + plan.staffText.toLowerCase() + ") for " + period.label + ".\nCompany ID: " + (cid || "(will send)") + "\nI paid " + rupees(total) + " by UPI. Screenshot attached.");
+  $("#waBtn").href = waLink("Hello, I want the plan for " + emp + " employees for " + period.label + ".\nCompany ID: " + (cid || "(will send)") + "\nI paid " + rupees(total) + " by UPI. Screenshot attached.");
   $("#waBtn").target = "_blank"; $("#waBtn").rel = "noopener";
 }
 if (!UPI_READY) { $("#upiBlock").hidden = true; $("#upiMissing").hidden = false; console.warn("Field Attendance site: set CFG.UPI_ID in index.html"); }
@@ -428,6 +425,8 @@ $("#copyUpi").addEventListener("click", async e => {
 if (matchMedia("(pointer:coarse)").matches) { const d = document.querySelector("details.only-touch"); if (d) d.style.display = "block"; }
 
 { const q = new URLSearchParams(location.search).get('cid'); if (q) $("#cid").value = q.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8); }
+$("#emp").addEventListener("input", e => { const v = parseInt(e.target.value, 10); emp = Math.min(CFG.MAX_EMP, Math.max(1, isNaN(v) ? 1 : v)); renderPlans(); update(); });
+$("#emp").addEventListener("blur", e => { e.target.value = emp; });
 renderPeriods(); renderPlans(); update();
 </script>
 </body>
