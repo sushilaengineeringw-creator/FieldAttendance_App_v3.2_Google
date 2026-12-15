@@ -9,7 +9,7 @@ window.addEventListener('unhandledrejection', (e) => showFatal(e.reason && e.rea
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }, del: (k) => { try { localStorage.removeItem(k); } catch {} } };
 const serverUrl = () => (store.get('server_url') || window.APP_CONFIG.SERVER_URL).trim();
-const APP_VERSION = '3.7';
+const APP_VERSION = '3.9';
 const cfgUrl = (k) => { const v = String((window.APP_CONFIG && window.APP_CONFIG[k]) || '').trim(); return /^https:\/\//.test(v) ? v : ''; };
 const cap = window.Capacitor;
 const isNative = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
@@ -39,9 +39,9 @@ async function rawCall(action, payload = {}) {
 }
 function applyLogin(r) { S.expShown = null; S.token = r.token; S.role = r.role; S.user = r.user || null; S.company = r.company || null; }
 async function relogin() {
-  const co = store.get('co'), id = store.get('uid'), pin = store.get('pin');
-  if (!co || !id || !pin) throw new ApiError('Please sign in again.', 'SESSION_EXPIRED');
-  const r = id === 'OWNER' ? await rawCall('owner_login', { password: pin }) : await rawCall('login', { company_id: co, id, pin }); applyLogin(r); return r;
+  const co = store.get('co'), id = store.get('uid'), pin = store.get('pin'), mob = store.get('mob');
+  if (!pin || (!mob && (!co || !id))) throw new ApiError('Please sign in again.', 'SESSION_EXPIRED');
+  const r = id === 'OWNER' ? await rawCall('owner_login', { password: pin }) : (mob && id !== 'LEGACY') ? await rawCall('login', { mobile: mob, password: pin, company_id: co || '' }) : await rawCall('login', { company_id: co, id, pin }); applyLogin(r); return r;
 }
 async function call(action, payload = {}) {
   if (!S.token) await relogin().catch((e) => authFailed(e));
@@ -200,45 +200,63 @@ const confirmSignOut = async () => { if (await askConfirm('Sign out?', 'You will
 function modal(html) { const m = document.createElement('div'); m.className = 'modal'; m.innerHTML = '<div class="box">' + html + '</div>'; document.body.appendChild(m); m.close = () => m.remove(); m.addEventListener('click', (e) => { if (e.target === m) m.remove(); }); return m; }
 
 // ---------------- sign in / register ----------------
-function showLogin(msg) {
+function showLogin(msg, needCo) {
   stopTimers(); setHeader(''); $nav.innerHTML = ''; $app.className = '';
-  $app.innerHTML = `<div class="card"><h2 style="margin:0 0 4px">Sign in</h2><div class="small">Employees, managers and company administrators</div>
+  const oldUid = store.get('uid') === 'OWNER' ? '' : (store.get('uid') || '');
+  $app.innerHTML = `<div class="hero"><div class="mark">&#10003;</div><h1>Field Attendance</h1><div>Sign in with your mobile number</div></div>
+    <div class="card"><h2 style="margin:0 0 4px">Sign in</h2>
     ${msg ? `<div class="banner bad" style="margin-top:12px">${esc(msg)}</div>` : ''}
-    <label>Company ID</label><input id="co" autocapitalize="characters" value="${esc(store.get('co') || '')}">
-    <label>User ID <span class="small">(Employee ID, or ADMIN for the company administrator)</span></label><input id="u" autocapitalize="characters" autocomplete="username" value="${esc(store.get('uid') === 'OWNER' ? '' : (store.get('uid') || ''))}">
-    <label>PIN / Password</label><input id="p" type="password" autocomplete="current-password">
-    <button id="go">Sign in</button><div id="err" class="banner bad hidden" style="margin-top:12px"></div><div style="text-align:center;margin-top:12px"><a href="#" id="fp" class="small">Administrator forgot password?</a></div></div>
+    <label>Login ID <span class="small">(your mobile number)</span></label><input id="mob" inputmode="tel" autocomplete="username" placeholder="10-digit mobile number" value="${esc(store.get('mob') || '')}">
+    <label>Password</label><input id="p" type="password" autocomplete="current-password" placeholder="Your password">
+    <div id="coBox" class="${needCo ? '' : 'hidden'}"><label>Company code <span class="small">(only needed if asked)</span></label><input id="mco" autocapitalize="characters" value="${esc(needCo ? '' : '')}"></div>
+    <button id="go">Sign in</button><div id="err" class="banner bad hidden" style="margin-top:12px"></div>
+    <div style="text-align:center;margin-top:12px"><a href="#" id="fp" class="small">Administrator forgot password?</a></div>
+    <details id="old" style="margin-top:14px"><summary class="small">Sign in with Company ID and User ID (older method)</summary>
+      <label>Company ID</label><input id="co" autocapitalize="characters" value="${esc(store.get('co') || '')}">
+      <label>User ID <span class="small">(Employee ID, or ADMIN)</span></label><input id="u" autocapitalize="characters" autocomplete="off" value="${esc(oldUid)}">
+      <label>PIN / Password</label><input id="p2" type="password" autocomplete="off"><button class="ghost" id="go2">Sign in (older method)</button></details></div>
     <button class="ghost" id="reg">Register your company</button>
     <div style="text-align:center;margin-top:18px"><a href="#" id="own" class="small">Owner sign-in</a></div>
     ${legalLinks()}<div class="small" style="margin-top:12px;text-align:center">App v${APP_VERSION} · ${isNative ? 'phone app' : 'browser'}</div>`;
   bindLegal(); g('fp').onclick = (e) => { e.preventDefault(); forgotDialog(); }; g('reg').onclick = showRegister; g('own').onclick = (e) => { e.preventDefault(); showOwnerLogin(); };
+  const fail = (e, id) => { const err = g('err'); err.textContent = e.message; err.classList.remove('hidden'); if (e.code === 'NEED_COMPANY') g('coBox').classList.remove('hidden'); if (isLicence(e) && id === 'ADMIN') expiryPopup(e, { force: true }); };
   g('go').onclick = async () => {
-    const b = g('go'), err = g('err'); err.classList.add('hidden');
-    const co = val('co').toUpperCase(), id = val('u').toUpperCase(), pin = val('p');
+    const b = g('go'); g('err').classList.add('hidden');
+    const mob = val('mob'), pw = val('p'), co = g('mco') ? val('mco').toUpperCase() : '';
     await busy(b, 'Signing in…', async () => {
-      try { const r = await rawCall('login', { company_id: co, id, pin }); applyLogin(r); store.set('co', co); store.set('uid', id); store.set('pin', pin); goHome(); }
-      catch (e) { err.textContent = e.message; err.classList.remove('hidden'); if (isLicence(e) && id === 'ADMIN') expiryPopup(e, { force: true }); }
+      try {
+        const r = await rawCall('login', { mobile: mob, password: pw, company_id: co }); applyLogin(r);
+        store.set('mob', mob); store.set('co', r.company ? r.company.id : co); store.set('uid', r.role === 'ADMIN' ? 'ADMIN' : (r.user ? r.user.id : '')); store.set('pin', pw); goHome();
+      } catch (e) { fail(e, ''); }
+    });
+  };
+  g('go2').onclick = async () => {
+    const b = g('go2'); g('err').classList.add('hidden');
+    const co = val('co').toUpperCase(), id = val('u').toUpperCase(), pin = val('p2');
+    await busy(b, 'Signing in…', async () => {
+      try { const r = await rawCall('login', { company_id: co, id, pin }); applyLogin(r); store.del('mob'); store.set('co', co); store.set('uid', id); store.set('pin', pin); goHome(); }
+      catch (e) { fail(e, id); }
     });
   };
 }
 function forgotDialog() {
-  const m = modal(`<h3 style="margin:0 0 6px">Administrator forgot password</h3><div class="small">Only the company administrator. Enter your Company ID and the mobile number you registered with. The app owner will set a new password and tell you.</div><div id="fp_res"></div>
-    <label>Company ID</label><input id="fp_co" autocapitalize="characters" value="${esc(store.get('co') && store.get('co') !== 'OWNER' ? store.get('co') : '')}"><label>Registered mobile number</label><input id="fp_mo" inputmode="tel">
+  const m = modal(`<h3 style="margin:0 0 6px">Administrator forgot password</h3><div class="small">Only for the company administrator. Enter the mobile number you registered with. The app owner will set a new password and tell you. Employees should ask their administrator.</div><div id="fp_res"></div>
+    <label>Registered mobile number</label><input id="fp_mo" inputmode="tel">
     <button id="fp_go">Send request to owner</button><button class="ghost" id="fp_x">Close</button>`);
   m.querySelector('#fp_x').onclick = () => m.close();
   m.querySelector('#fp_go').onclick = (ev) => busy(ev.target, 'Sending…', async () => {
     const res = m.querySelector('#fp_res');
-    try { const r = await rawCall('admin_forgot_request', { company_id: m.querySelector('#fp_co').value.trim().toUpperCase(), mobile: m.querySelector('#fp_mo').value.trim() }); res.innerHTML = `<div class="banner ok">${esc(r.message || 'Request sent.')}</div>`; }
+    try { const r = await rawCall('admin_forgot_request', { mobile: m.querySelector('#fp_mo').value.trim() }); res.innerHTML = `<div class="banner ok">${esc(r.message || 'Request sent.')}</div>`; }
     catch (e) { res.innerHTML = `<div class="banner bad">${esc(e.message)}</div>`; }
   });
 }
 function showRegister(msg) {
   $app.innerHTML = `<div class="card"><h2 style="margin:0 0 4px">Register your company</h2><div class="small">Free 10-day trial for up to 5 staff. No Google account needed. Fill in the details and you can start in a minute.</div>
     ${typeof msg === 'string' && msg ? `<div class="banner bad" style="margin-top:12px">${esc(msg)}</div>` : ''}
-    <label>Company name</label><input id="r_co"><label>Administrator name</label><input id="r_nm"><label>Mobile number</label><input id="r_mb" inputmode="tel">
-    <label>Email address <span class="small">(optional)</span></label><input id="r_em" type="email"><label>Administrator password (6-20 letters/numbers)</label><input id="r_pw" type="password" autocomplete="new-password">
+    <label>Company name</label><input id="r_co"><label>Administrator name</label><input id="r_nm"><label>Mobile number <span class="small">(this is your Login ID)</span></label><input id="r_mb" inputmode="tel">
+    <label>Email address <span class="small">(optional)</span></label><input id="r_em" type="email"><label>Password <span class="small">(you set it, 6-20 letters/numbers)</span></label><input id="r_pw" type="password" autocomplete="new-password">
     <label>Business type</label><select id="r_bt"><option>Service company</option><option>Engineering company</option><option>Field sales</option><option>Solar installation</option><option>Marketing</option><option>Maintenance</option><option>Industrial service</option><option>Other</option></select>
-    <label>Number of employees</label><input id="r_n" inputmode="numeric"><label>Address</label><input id="r_ad">
+    <label>Number of employees</label><input id="r_n" inputmode="numeric"><input id="r_ad" type="hidden" value="">
     <label style="display:flex;gap:10px;align-items:flex-start;margin-top:14px;color:var(--tx)"><input id="r_ok" type="checkbox" style="width:auto;margin-top:3px"><span>I agree to the Terms of Use and Privacy Policy, and I will tell my employees that their photo and location are recorded when they mark attendance.</span></label>${legalLinks()}
     <button id="r_go">Register company</button><button class="ghost" id="r_bk">Back</button></div>`;
   bindLegal(); g('r_bk').onclick = () => showLogin();
@@ -247,16 +265,17 @@ function showRegister(msg) {
     if (!g('r_ok').checked) return showRegister('Please tick the box to agree to the Terms of Use and Privacy Policy.');
     try {
       const r = await rawCall('register_start', { company_name: val('r_co'), admin_name: val('r_nm'), mobile: val('r_mb'), email: val('r_em'), admin_pin: pw, business_type: val('r_bt'), employees: val('r_n'), address: val('r_ad') });
-      store.set('co', r.company_id); store.set('uid', 'ADMIN'); registrationDone(r.company_id, pw);
+      store.set('co', r.company_id); store.set('uid', 'ADMIN'); store.set('mob', val('r_mb')); registrationDone(r.company_id, pw, val('r_mb'));
     } catch (e) { showRegister(e.message); }
   });
 }
-function registrationDone(cid, pw) {
-  $app.innerHTML = `<div class="banner ok"><b>✓ Company registered</b></div><div class="card" style="text-align:center"><div class="small">Your Company ID</div><div style="font-size:34px;font-weight:800;color:var(--navy);letter-spacing:2px">${esc(cid)}</div>
-    <div class="small" style="margin-top:8px">Write it down and share it with your employees. They need it to sign in. You sign in as User ID <b>ADMIN</b> with the password you chose.</div></div>
+function registrationDone(cid, pw, mob) {
+  $app.innerHTML = `<div class="banner ok"><b>✓ Company registered</b></div><div class="card" style="text-align:center"><div class="small">Your Login ID</div><div style="font-size:28px;font-weight:800;color:var(--navy)">${esc(mob || '')}</div>
+    <div class="small" style="margin-top:8px">Sign in any time with this mobile number and the password you chose. Your employees get their own Login ID and password from you.</div>
+    <div class="small" style="margin-top:12px">Company code (for support only): <b>${esc(cid)}</b></div></div>
     <div id="rerr" class="banner bad hidden"></div><button id="ok">Open my dashboard</button>`;
   g('ok').onclick = () => busy(g('ok'), 'Signing in…', async () => {
-    try { const r = await rawCall('login', { company_id: cid, id: 'ADMIN', pin: pw }); applyLogin(r); store.set('co', cid); store.set('uid', 'ADMIN'); store.set('pin', pw); goHome(); }
+    try { const r = await rawCall('login', { mobile: mob, password: pw, company_id: cid }); applyLogin(r); store.set('co', cid); store.set('uid', 'ADMIN'); store.set('mob', mob); store.set('pin', pw); goHome(); }
     catch (e) { showLogin(e.message); }
   });
 }
@@ -443,8 +462,7 @@ function renderEmployee() {
     action = `<button class="green big" id="in">LOGIN AGAIN</button>`;
   } else { status = `<div class="banner warn">Attendance not marked today.</div>`; action = `<button class="green big" id="in">LOGIN (MARK ATTENDANCE)</button>`; }
   $app.innerHTML = `<div class="card"><div style="font-size:20px;font-weight:700">${esc(e.name)}</div><div class="small">${esc(c.name)}</div>
-    <div class="row"><span>Employee ID</span><b>${esc(e.id)}</b></div><div class="row"><span>Designation</span><span>${esc(e.designation || '—')}</span></div>
-    <div class="row"><span>Department</span><span>${esc(e.department || '—')}</span></div><div class="row"><span>Assigned site</span><span>${esc(e.site || '—')}</span></div>
+    <div class="row"><span>Login ID</span><b>${esc(e.mobile || e.id)}</b></div>
     <div class="row"><span>Today</span><span>${fmtDate(todayIST())}</span></div></div>
     <div class="banner ${l.state === 'trial' ? 'warn' : 'ok'}">${esc(l.message)}</div>${status}${action}
     ${quickLinks()}<button class="ghost" id="hs">Attendance history</button><button class="ghost" id="lo">Sign out</button>
@@ -500,36 +518,53 @@ async function renderDash() {
 async function renderEmps() {
   const r = await call('emp_list'), admin = S.role === 'ADMIN'; S.emps = r.employees; S.types = r.types; S.statuses = r.statuses;
   const draw = (q) => {
-    const list = S.emps.filter(e => !q || (e.name + ' ' + e.id + ' ' + e.department + ' ' + e.designation).toLowerCase().includes(q.toLowerCase()));
+    const list = S.emps.filter(e => !q || (e.name + ' ' + e.id + ' ' + (e.mobile || '') + ' ' + e.department + ' ' + e.designation).toLowerCase().includes(q.toLowerCase()));
     g('el').innerHTML = list.map(e => `<div class="card" data-id="${esc(e.id)}" style="cursor:pointer"><b>${esc(e.name)}</b><span class="chip ${esc(e.status)}">${esc(e.status)}</span>${e.role === 'Manager' ? '<span class="chip">Manager</span>' : ''}
-      <div class="small">${esc(e.id)} · ${esc(e.designation || '—')} · ${esc(e.department || '—')}${e.manager ? ' · Mgr ' + esc(e.manager) : ''}${e.site ? ' · ' + esc(e.site) : ''}</div></div>`).join('') || '<div class="small">No employees yet.</div>';
+      <div class="small">${e.mobile ? '📱 ' + esc(e.mobile) : 'No mobile number - add one so ' + esc(e.name) + ' can sign in'}${e.manager ? ' · Mgr ' + esc(e.manager) : ''}${e.lat !== '' && e.lat != null ? ' · 📍 location set' : ''}</div></div>`).join('') || '<div class="small">No employees yet.</div>';
     if (admin) g('el').querySelectorAll('[data-id]').forEach(c => { c.onclick = () => empForm(S.emps.find(e => e.id === c.dataset.id)); });
   };
-  $app.innerHTML = `<div class="card"><b>${admin ? 'Employees & managers' : 'My team'}</b> <span class="small">(${S.emps.length})</span>${admin ? '<button id="ae">+ Add employee</button><button class="ghost" id="am">+ Add manager</button>' : ''}<input id="q" placeholder="Search name, ID, department" style="margin-top:12px"></div><div id="el"></div>`;
+  $app.innerHTML = `<div class="card"><b>${admin ? 'Employees & managers' : 'My team'}</b> <span class="small">(${S.emps.length})</span>${admin ? '<button id="ae">+ Add employee</button><button class="ghost" id="am">+ Add manager</button>' : ''}<input id="q" placeholder="Search name or mobile number" style="margin-top:12px"></div><div id="el"></div>`;
   g('q').oninput = (e) => draw(e.target.value); draw('');
   if (admin) { g('ae').onclick = () => empForm(null, 'Employee'); g('am').onclick = () => empForm(null, 'Manager'); }
 }
+async function shareLogin(name, mobile, pw) {
+  const text = `Hello ${name},\nYour Field Attendance login:\nLogin ID: ${mobile}\nPassword: ${pw}\n` + (isNative ? '' : '') + `Install the app from Google Play: https://play.google.com/store/apps/details?id=com.fieldattendance.app\n(iPhone: open ${location.origin && /^http/.test(location.origin) ? location.origin + location.pathname.replace(/[^/]*$/, '') : 'the web app link'} in Safari and Add to Home Screen)`;
+  const SH = plugin('Share');
+  try {
+    if (SH) { await SH.share({ title: 'Field Attendance login', text, dialogTitle: 'Share login' }); return; }
+    if (navigator.share) { await navigator.share({ title: 'Field Attendance login', text }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+}
 function empForm(e, role) {
   const isNew = !e, mgrs = S.emps.filter(x => x.role === 'Manager'), v = (k) => esc(e ? (e[k] ?? '') : '');
-  const m = modal(`<h3 style="margin:0 0 4px">${isNew ? 'Add ' + role.toLowerCase() : esc(e.name) + ' <span class="small">' + esc(e.id) + '</span>'}</h3><div id="mres"></div>
-    <label>Name</label><input id="f_name" value="${v('name')}"><label>Mobile number</label><input id="f_mobile" inputmode="tel" value="${v('mobile')}">
-    <label>Designation</label><input id="f_designation" value="${v('designation')}"><label>Department</label><input id="f_department" value="${v('department')}">
-    <label>Employee type</label><select id="f_type"><option value=""></option>${(S.types || []).map(t => `<option ${e && e.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
-    ${isNew && role === 'Manager' ? '' : `<label>Assigned manager</label><select id="f_manager"><option value="">— none —</option>${mgrs.map(x => `<option value="${esc(x.id)}" ${e && e.manager === x.id ? 'selected' : ''}>${esc(x.name)} (${esc(x.id)})</option>`).join('')}</select>`}
-    <label>Assigned site</label><input id="f_site" value="${v('site')}"><div class="grid"><div><label>Site latitude</label><input id="f_lat" inputmode="decimal" value="${v('lat')}"></div><div><label>Site longitude</label><input id="f_lng" inputmode="decimal" value="${v('lng')}"></div></div>
-    <label>Geofence radius (m)</label><input id="f_radius" inputmode="numeric" value="${e ? esc(e.radius) : '200'}"><div class="small">If site latitude and longitude are set, this person can check in only within this distance of the site. Leave the location empty for no distance rule.</div>
-    ${isNew ? '<label>PIN (leave empty to generate)</label><input id="f_pin" inputmode="numeric">' : `<label>Account status</label><select id="f_status">${S.statuses.map(s => `<option ${e.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select><label>Expiry date</label><input id="f_expiry" type="date" value="${v('expiry')}">`}
-    <button id="fs">${isNew ? 'Create' : 'Save changes'}</button>${isNew ? '' : '<button class="ghost" id="fr">Reset PIN</button>'}<button class="ghost" id="fc">Close</button>`);
-  const body = () => { const o = {}; ['name', 'mobile', 'designation', 'department', 'type', 'site', 'lat', 'lng', 'radius'].forEach(k => { o[k] = m.querySelector('#f_' + k).value.trim(); }); if (m.querySelector('#f_manager')) o.manager = m.querySelector('#f_manager').value; if (!isNew) { o.status = m.querySelector('#f_status').value; o.expiry = m.querySelector('#f_expiry').value; } else { o.pin = m.querySelector('#f_pin').value.trim(); o.role = role; } return o; };
+  const hasLoc = e && e.lat !== '' && e.lat != null && e.lng !== '' && e.lng != null;
+  const m = modal(`<h3 style="margin:0 0 4px">${isNew ? 'Add ' + role.toLowerCase() : esc(e.name)}</h3><div id="mres"></div>
+    <label>${role === 'Manager' || (e && e.role === 'Manager') ? 'Manager' : 'Employee'} name</label><input id="f_name" value="${v('name')}">
+    <label>Login ID <span class="small">(mobile number)</span></label><input id="f_mobile" inputmode="tel" value="${v('mobile')}" placeholder="10-digit mobile number">
+    ${isNew ? '<label>Password <span class="small">(leave empty to create one)</span></label><input id="f_pin" autocomplete="off" placeholder="4-20 letters or numbers">' : ''}
+    ${mgrs.length && !(isNew && role === 'Manager') && !(e && e.role === 'Manager') ? `<label>Assigned manager <span class="small">(optional)</span></label><select id="f_manager"><option value="">— none —</option>${mgrs.map(x => `<option value="${esc(x.id)}" ${e && e.manager === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}
+    <label>Work location</label><div class="small" id="locTxt">${hasLoc ? 'Location is set.' : 'Not set - no distance rule.'}</div>
+    <input id="f_lat" type="hidden" value="${v('lat')}"><input id="f_lng" type="hidden" value="${v('lng')}"><input id="f_site" type="hidden" value="${v('site')}"><input id="f_designation" type="hidden" value="${v('designation')}"><input id="f_department" type="hidden" value="${v('department')}"><input id="f_type" type="hidden" value="${v('type')}">
+    <button class="ghost" id="f_loc">📍 Set location here (use my current GPS)</button>
+    <label>Allowed distance from location (metres)</label><input id="f_radius" inputmode="numeric" value="${e ? esc(e.radius) : '200'}">
+    ${isNew ? '' : `<label>Account status</label><select id="f_status">${S.statuses.map(s => `<option ${e.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select><label>Expiry date</label><input id="f_expiry" type="date" value="${v('expiry')}">`}
+    <button id="fs">${isNew ? 'Create' : 'Save changes'}</button>${isNew ? '' : '<button class="ghost" id="fr">Reset password & share login</button>'}<button class="ghost" id="fc">Close</button>`);
+  const body = () => { const o = {}; ['name', 'mobile', 'designation', 'department', 'type', 'site', 'lat', 'lng', 'radius'].forEach(k => { o[k] = m.querySelector('#f_' + k).value.trim(); }); if (m.querySelector('#f_manager')) o.manager = m.querySelector('#f_manager').value; o.mlogin = true; if (!isNew) { o.status = m.querySelector('#f_status').value; o.expiry = m.querySelector('#f_expiry').value; } else { o.password = m.querySelector('#f_pin').value.trim(); o.pin = o.password; o.role = role; } return o; };
   const show = (html, cls) => { m.querySelector('#mres').innerHTML = `<div class="banner ${cls}" style="margin-top:10px">${html}</div>`; };
+  const shareBtn = (name, mob, pw) => { const d = document.createElement('div'); d.innerHTML = '<button id="f_share">Share login (WhatsApp / SMS)</button>'; m.querySelector('#mres').appendChild(d); d.querySelector('button').onclick = () => shareLogin(name, mob, pw); };
+  m.querySelector('#f_loc').onclick = (ev) => busy(ev.target, 'Getting location…', async () => {
+    try { const l = await getLocation(); m.querySelector('#f_lat').value = l.lat.toFixed(6); m.querySelector('#f_lng').value = l.lng.toFixed(6); m.querySelector('#locTxt').textContent = `Location set (accuracy about ${Math.round(l.accuracy)} m). Press Save.`; }
+    catch (er) { show(esc(er.message), 'bad'); }
+  });
   m.querySelector('#fc').onclick = () => { m.close(); showTab('emps'); };
   m.querySelector('#fs').onclick = (ev) => busy(ev.target, 'Saving…', async () => {
     try {
-      if (isNew) { const r = await call('emp_add', body()); show(`Created <b>${esc(r.employee.name)}</b><br>Employee ID: <b>${esc(r.employee.id)}</b><br>PIN: <b>${esc(r.pin)}</b><br><span class="small">Company ID: ${esc(S.company.id)} — share these 3 details with the employee. The PIN is shown only now.</span>`, 'ok'); ev.target.classList.add('hidden'); }
+      if (isNew) { const r = await call('emp_add', body()); show(`Created <b>${esc(r.employee.name)}</b><br>Login ID: <b>${esc(r.login_id || r.employee.mobile || r.employee.id)}</b><br>Password: <b>${esc(r.password || r.pin)}</b><br><span class="small">The password is shown only now. Share it with the employee.</span>`, 'ok'); shareBtn(r.employee.name, r.login_id || r.employee.mobile || r.employee.id, r.password || r.pin); ev.target.classList.add('hidden'); }
       else { await call('emp_update', { id: e.id, ...body() }); m.close(); showTab('emps'); }
     } catch (er) { show(esc(er.message), 'bad'); }
   });
-  if (!isNew) m.querySelector('#fr').onclick = (ev) => { if (!confirm('Reset PIN for ' + e.name + '?')) return; busy(ev.target, 'Resetting…', async () => { try { const r = await call('emp_reset_pin', { id: e.id }); show(`New PIN for <b>${esc(e.id)}</b>: <b>${esc(r.pin)}</b><br><span class="small">Shown only now.</span>`, 'ok'); } catch (er) { show(esc(er.message), 'bad'); } }); };
+  if (!isNew) m.querySelector('#fr').onclick = (ev) => { if (!confirm('Set a new password for ' + e.name + '? The old password will stop working.')) return; busy(ev.target, 'Resetting…', async () => { try { const r = await call('emp_reset_pin', { id: e.id }); show(`New password for <b>${esc(e.name)}</b>: <b>${esc(r.password || r.pin)}</b><br>Login ID: <b>${esc(r.login_id || e.mobile || e.id)}</b><br><span class="small">Shown only now.</span>`, 'ok'); shareBtn(e.name, r.login_id || e.mobile || e.id, r.password || r.pin); } catch (er) { show(esc(er.message), 'bad'); } }); };
 }
 
 // ---------- location & photos ----------
