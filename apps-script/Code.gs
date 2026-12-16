@@ -59,7 +59,7 @@ function cfg_(k) { var v = P_().getProperty(k); if (!v) throw fail_('SETUP', 'Se
 
 // ---------------- web app entry points ----------------
 function doGet() {
-  return ContentService.createTextOutput(PRODUCT + ' backend is running.');
+  return ContentService.createTextOutput(PRODUCT + ' backend is running. Version 3.9.2 (mobile + password sign-in).');
 }
 function doPost(e) {
   var out; ATT_MEMO_ = null;   // each request starts with no remembered rows (Google already starts a fresh run; this keeps test runners honest)
