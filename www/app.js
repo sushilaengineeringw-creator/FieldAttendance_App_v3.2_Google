@@ -41,7 +41,7 @@ function applyLogin(r) { S.expShown = null; S.token = r.token; S.role = r.role; 
 async function relogin() {
   const co = store.get('co'), id = store.get('uid'), pin = store.get('pin'), mob = store.get('mob');
   if (!pin || (!mob && (!co || !id))) throw new ApiError('Please sign in again.', 'SESSION_EXPIRED');
-  const r = id === 'OWNER' ? await rawCall('owner_login', { password: pin }) : (mob && id !== 'LEGACY') ? await rawCall('login', { mobile: mob, password: pin, company_id: co || '' }) : await rawCall('login', { company_id: co, id, pin }); applyLogin(r); return r;
+  const r = id === 'OWNER' ? await rawCall('owner_login', { password: pin }) : (mob && id !== 'LEGACY') ? await rawCall('login', { mobile: mob, password: pin, company_id: co || '' }).catch(async (e) => { if (e.code === 'AUTH_BAD' && co && id) return rawCall('login', { company_id: co, id, pin }); throw e; }) : await rawCall('login', { company_id: co, id, pin }); applyLogin(r); return r;
 }
 async function call(action, payload = {}) {
   if (!S.token) await relogin().catch((e) => authFailed(e));
@@ -211,10 +211,7 @@ function showLogin(msg, needCo) {
     <div id="coBox" class="${needCo ? '' : 'hidden'}"><label>Company code <span class="small">(only needed if asked)</span></label><input id="mco" autocapitalize="characters" value="${esc(needCo ? '' : '')}"></div>
     <button id="go">Sign in</button><div id="err" class="banner bad hidden" style="margin-top:12px"></div>
     <div style="text-align:center;margin-top:12px"><a href="#" id="fp" class="small">Administrator forgot password?</a></div>
-    <details id="old" style="margin-top:14px"><summary class="small">Sign in with Company ID and User ID (older method)</summary>
-      <label>Company ID</label><input id="co" autocapitalize="characters" value="${esc(store.get('co') || '')}">
-      <label>User ID <span class="small">(Employee ID, or ADMIN)</span></label><input id="u" autocapitalize="characters" autocomplete="off" value="${esc(oldUid)}">
-      <label>PIN / Password</label><input id="p2" type="password" autocomplete="off"><button class="ghost" id="go2">Sign in (older method)</button></details></div>
+</div>
     <button class="ghost" id="reg">Register your company</button>
     <div style="text-align:center;margin-top:18px"><a href="#" id="own" class="small">Owner sign-in</a></div>
     ${legalLinks()}<div class="small" style="margin-top:12px;text-align:center">App v${APP_VERSION} · ${isNative ? 'phone app' : 'browser'}</div>`;
@@ -230,14 +227,7 @@ function showLogin(msg, needCo) {
       } catch (e) { fail(e, ''); }
     });
   };
-  g('go2').onclick = async () => {
-    const b = g('go2'); g('err').classList.add('hidden');
-    const co = val('co').toUpperCase(), id = val('u').toUpperCase(), pin = val('p2');
-    await busy(b, 'Signing in…', async () => {
-      try { const r = await rawCall('login', { company_id: co, id, pin }); applyLogin(r); store.del('mob'); store.set('co', co); store.set('uid', id); store.set('pin', pin); goHome(); }
-      catch (e) { fail(e, id); }
-    });
-  };
+
 }
 function forgotDialog() {
   const m = modal(`<h3 style="margin:0 0 6px">Administrator forgot password</h3><div class="small">Only for the company administrator. Enter the mobile number you registered with. The app owner will set a new password and tell you. Employees should ask their administrator.</div><div id="fp_res"></div>
@@ -275,7 +265,7 @@ function registrationDone(cid, pw, mob) {
     <div class="small" style="margin-top:12px">Company code (for support only): <b>${esc(cid)}</b></div></div>
     <div id="rerr" class="banner bad hidden"></div><button id="ok">Open my dashboard</button>`;
   g('ok').onclick = () => busy(g('ok'), 'Signing in…', async () => {
-    try { const r = await rawCall('login', { mobile: mob, password: pw, company_id: cid }); applyLogin(r); store.set('co', cid); store.set('uid', 'ADMIN'); store.set('mob', mob); store.set('pin', pw); goHome(); }
+    try { let r; try { r = await rawCall('login', { mobile: mob, password: pw, company_id: cid }); } catch (e1) { r = await rawCall('login', { company_id: cid, id: 'ADMIN', pin: pw }); } applyLogin(r); store.set('co', cid); store.set('uid', 'ADMIN'); store.set('mob', mob); store.set('pin', pw); goHome(); }
     catch (e) { showLogin(e.message); }
   });
 }
@@ -544,9 +534,9 @@ function empForm(e, role) {
     <label>Login ID <span class="small">(mobile number)</span></label><input id="f_mobile" inputmode="tel" value="${v('mobile')}" placeholder="10-digit mobile number">
     ${isNew ? '<label>Password <span class="small">(leave empty to create one)</span></label><input id="f_pin" autocomplete="off" placeholder="4-20 letters or numbers">' : ''}
     ${mgrs.length && !(isNew && role === 'Manager') && !(e && e.role === 'Manager') ? `<label>Assigned manager <span class="small">(optional)</span></label><select id="f_manager"><option value="">— none —</option>${mgrs.map(x => `<option value="${esc(x.id)}" ${e && e.manager === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}
-    <label>Work location</label><div class="small" id="locTxt">${hasLoc ? 'Location is set.' : 'Not set - no distance rule.'}</div>
-    <input id="f_lat" type="hidden" value="${v('lat')}"><input id="f_lng" type="hidden" value="${v('lng')}"><input id="f_site" type="hidden" value="${v('site')}"><input id="f_designation" type="hidden" value="${v('designation')}"><input id="f_department" type="hidden" value="${v('department')}"><input id="f_type" type="hidden" value="${v('type')}">
-    <button class="ghost" id="f_loc">📍 Set location here (use my current GPS)</button>
+    <label>Work location <span class="small">(only the administrator can set this)</span></label><div class="small" id="locTxt">${hasLoc ? 'Location is set.' : 'Not set - no distance rule. Leave latitude and longitude empty for people who work at changing places.'}</div>
+    <div class="grid"><div><label>Site latitude</label><input id="f_lat" inputmode="decimal" value="${v('lat')}"></div><div><label>Site longitude</label><input id="f_lng" inputmode="decimal" value="${v('lng')}"></div></div><input id="f_site" type="hidden" value="${v('site')}"><input id="f_designation" type="hidden" value="${v('designation')}"><input id="f_department" type="hidden" value="${v('department')}"><input id="f_type" type="hidden" value="${v('type')}">
+    <button class="ghost" id="f_loc">📍 Fill from my current GPS (optional)</button>
     <label>Allowed distance from location (metres)</label><input id="f_radius" inputmode="numeric" value="${e ? esc(e.radius) : '200'}">
     ${isNew ? '' : `<label>Account status</label><select id="f_status">${S.statuses.map(s => `<option ${e.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select><label>Expiry date</label><input id="f_expiry" type="date" value="${v('expiry')}">`}
     <button id="fs">${isNew ? 'Create' : 'Save changes'}</button>${isNew ? '' : '<button class="ghost" id="fr">Reset password & share login</button>'}<button class="ghost" id="fc">Close</button>`);
