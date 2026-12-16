@@ -13,7 +13,7 @@
  */
 var TZ = 'Asia/Kolkata';
 var PRODUCT = 'Field Attendance App';
-var LOW_ACCURACY_WARN_M = 100, MAX_PHOTO_B64 = 4000000, MAX_FAILS = 5, RECENT_ROWS = 600, SESSION_TTL = 21600, TRIAL_DAYS_DEFAULT = 10, TRIAL_LIMIT = 5;
+var LOW_ACCURACY_WARN_M = 100, MAX_PHOTO_B64 = 4000000, MAX_BODY_CHARS = 5000000, ATT_ROW_LIMIT = 380000, MAX_FAILS = 5, RECENT_ROWS = 600, SESSION_TTL = 21600, TRIAL_DAYS_DEFAULT = 10, TRIAL_LIMIT = 5;
 // Paid plans. limit = most users (employees + managers). price = rupees for 1 / 6 / 12 months. Used by the Owner screen 'Activate plan'.
 var PLANS_ = {
   Starter:    { limit: 25,  price: { 1: 150,  6: 800,   12: 1440 } },
@@ -63,7 +63,10 @@ function doGet() {
 }
 function doPost(e) {
   var out; ATT_MEMO_ = null;   // each request starts with no remembered rows (Google already starts a fresh run; this keeps test runners honest)
-  try { var req = JSON.parse(e.postData.contents); out = route_(req); out.ok = true; }
+  try {
+    var raw = e && e.postData && e.postData.contents; if (typeof raw !== 'string' || !raw.length || raw.length > MAX_BODY_CHARS) throw fail_('BAD_REQUEST', 'Bad or too large request.');
+    var req = JSON.parse(raw); if (!req || typeof req !== 'object' || Array.isArray(req) || typeof req.action !== 'string') throw fail_('BAD_REQUEST', 'Bad request.');
+    out = route_(req); out.ok = true; }
   catch (err) {
     out = { ok: false, error: err.code || 'SERVER_ERROR', message: err.code ? err.message : 'Something went wrong. Please retry.' };
     if (err.extra) out.licence = err.extra;
@@ -186,6 +189,87 @@ function mobileUsed_(key) {   // true if a completed registration (any status, a
   for (var i = 0; i < v.length; i++) { if (!str_(v[i][0])) continue; var c = coFromRow_(v[i], i + 2); if (c.status !== 'Pending' && mobKeyOf_(c) === key) return true; }
   return false;
 }
+// ---------------- v3.9: sign in with mobile number + password ----------------
+// Registry tab "Phones": Key (hash of the last 10 digits; the number itself is not stored) | Company ID | User ID ("ADMIN" or E001) | Role.
+// It lets a person sign in with mobile + password only; the company code is found automatically. The old Company ID + user ID + PIN sign-in still works.
+var PH_H = ['Key', 'Company ID', 'User ID', 'Role'];
+function phSheet_() { var ss = reg_(), sh = ss.getSheetByName('Phones'); if (!sh) { sh = ss.insertSheet('Phones'); sh.getRange(1, 1, 1, PH_H.length).setValues([PH_H]); } return sh; }
+function phRead_() { var sh = phSheet_(), n = sh.getLastRow(); if (n < 2) return []; return sh.getRange(2, 1, n - 1, 4).getValues(); }
+function phFind_(key) {
+  var cache = C_(), k = 'phk_' + key, hit = cache.get(k); if (hit) { try { return JSON.parse(hit); } catch (e) {} }
+  var v = phRead_(), out = []; for (var i = 0; i < v.length; i++) if (key && str_(v[i][0]) === key) out.push({ c: str_(v[i][1]).toUpperCase(), u: str_(v[i][2]).toUpperCase(), role: str_(v[i][3]) });
+  if (out.length) cache.put(k, JSON.stringify(out), 300); return out;
+}
+function phSet_(mobile, cid, uid, role) {   // add or change one person's entry (callers hold the lock)
+  var key = mobKey_(mobile); cid = str_(cid).toUpperCase(); uid = str_(uid).toUpperCase();
+  var sh = phSheet_(), v = phRead_(), row = 0, old = '';
+  for (var i = 0; i < v.length; i++) if (str_(v[i][1]).toUpperCase() === cid && str_(v[i][2]).toUpperCase() === uid) { row = i + 2; old = str_(v[i][0]); break; }
+  if (row) { if (old === key) return; sh.getRange(row, 1, 1, 4).setValues([[key, cid, uid, role]]); }
+  else if (key) { var nr = Math.max(sh.getLastRow(), 1) + 1; if (nr > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 200); sh.getRange(nr, 1, 1, 4).setValues([[key, cid, uid, role]]); }
+  C_().remove('phk_' + key); if (old) C_().remove('phk_' + old);
+}
+function phRebuild_() {   // builds the whole index from the registry and every company's staff list
+  var sh = phSheet_(), n = sh.getLastRow(); if (n > 1) sh.getRange(2, 1, n - 1, 4).clearContent();
+  var cn = reg_().getSheetByName('Companies'), m = cn.getLastRow(), rows = [];
+  if (m >= 2) {
+    var v = cn.getRange(2, 1, m - 1, CO_H.length).getValues();
+    for (var i = 0; i < v.length; i++) {
+      var co = coFromRow_(v[i], i + 2); if (!co.id || co.status === 'Pending' || co.status === 'Deleted') continue;
+      var ak = mobKeyOf_(co); if (ak) rows.push([ak, co.id, 'ADMIN', 'ADMIN']);
+      if (co.sheetId) { try { readEmps_(co).forEach(function (e) { var k = mobKey_(e.mobile); if (k) rows.push([k, co.id, e.id.toUpperCase(), e.role.toLowerCase() === 'manager' ? 'MANAGER' : 'EMPLOYEE']); }); } catch (err) { console.error('phones: ' + co.id + ' ' + err); } }
+    }
+  }
+  if (rows.length) { if (rows.length + 1 > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), rows.length + 200); sh.getRange(2, 1, rows.length, 4).setValues(rows); }
+  P_().setProperty('phones_v1', '1'); return rows.length;
+}
+function phEnsure_() {   // first mobile sign-in after the update builds the index by itself
+  if (P_().getProperty('phones_v1')) return;
+  var lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try { if (!P_().getProperty('phones_v1')) phRebuild_(); } finally { lock.releaseLock(); }
+}
+function rebuildPhoneIndex() { return 'Phone index rebuilt: ' + phRebuild_() + ' entries.'; }   // optional: run from the Apps Script editor
+function phAdminFallback_(mk, hint) {
+  var cn = reg_().getSheetByName('Companies'), m = cn.getLastRow(), out = []; if (m < 2) return out;
+  var v = cn.getRange(2, 1, m - 1, CO_H.length).getValues();
+  for (var i = 0; i < v.length; i++) { var co = coFromRow_(v[i], i + 2); if (co.id && co.status !== 'Deleted' && co.status !== 'Pending' && mobKeyOf_(co) === mk && (!hint || co.id.toUpperCase() === hint)) out.push({ c: co.id.toUpperCase(), u: 'ADMIN', role: 'ADMIN', mob: co.mobile }); }
+  if (out.length) { try { var l = LockService.getScriptLock(); l.waitLock(10000); try { out.forEach(function (x) { phSet_(x.mob, x.c, 'ADMIN', 'ADMIN'); }); } finally { l.releaseLock(); } } catch (e) {} }
+  return out;
+}
+function loginMobile_(req) {
+  var mk = mobKey_(req.mobile), pw = str_(req.password !== undefined ? req.password : req.pin);
+  if (!mk || !pw) throw fail_('AUTH_BAD', 'Enter your mobile number and password.');
+  var fk = 'failm_' + mk, fails = lockCheck_(fk), hint = str_(req.company_id).toUpperCase();
+  var bad = function () { C_().put(fk, String(fails + 1), 900); return fail_('AUTH_BAD', 'Incorrect mobile number or password.'); };
+  phEnsure_();
+  var cands = phFind_(mk).filter(function (x) { return !hint || x.c === hint; }), hits = [];
+  if (!cands.length) cands = phAdminFallback_(mk, hint);   // never depends only on the index: administrators are also found straight from the Companies sheet
+  cands.forEach(function (x) {
+    var co = loadCo_(x.c); if (!co || co.status === 'Pending' || co.status === 'Deleted') return;
+    if (x.u === 'ADMIN') { if (safeEq_(hashPin_(co.salt, pw), co.hash)) hits.push({ co: co, id: 'ADMIN', user: null }); }
+    else { var u = empById_(co, x.u); if (u && u.hash && safeEq_(hashPin_(u.salt, pw), u.hash)) hits.push({ co: co, id: u.id.toUpperCase(), user: u }); }
+  });
+  if (!hits.length) throw bad();
+  if (hits.length > 1 && hits.every(function (x) { return x.co.id === hits[0].co.id; })) throw fail_('DUP_MOBILE', 'This mobile number is saved for more than one person in your company. Please ask your administrator to give each person a different mobile number.');
+  if (hits.length > 1) throw fail_('NEED_COMPANY', 'This mobile number is used in more than one company. Please also enter your company code.');
+  var h = hits[0], role;
+  if (h.id === 'ADMIN') role = 'ADMIN';
+  else {
+    var el = empLicence_(h.user); if (!el.valid) throw fail_('LICENCE_' + el.state.toUpperCase(), el.message, el);
+    role = h.user.role.toLowerCase() === 'manager' ? 'MANAGER' : 'EMPLOYEE'; if (role === 'EMPLOYEE') needLicence_(h.co);
+  }
+  C_().remove(fk);
+  var token = newSession_({ c: h.co.id, id: h.id, role: role });
+  if (role === 'ADMIN') audit_(h.co.id, 'ADMIN', 'LOGIN', '');
+  var out = profile_(h.co, role, h.user); out.token = token; return out;
+}
+// A mobile number must belong to one person in a company (it is the login ID).
+function mobileCheck_(co, all, e, req, changed) {
+  var k = mobKey_(e.mobile);
+  if (!k) { if (req.mlogin === true) throw fail_('BAD_REQUEST', 'Mobile number is required. It is the login ID.'); return; }
+  if (!changed) return;
+  if (k === mobKeyOf_(co)) throw fail_('MOBILE_USED', 'This number is the company administrator\'s login. Please use a different mobile number.');
+  for (var i = 0; i < all.length; i++) if (all[i].id !== e.id && mobKey_(all[i].mobile) === k) throw fail_('MOBILE_USED', 'This mobile number is already used by ' + all[i].name + '.');
+}
 function coLicence_(co) {
   var today = ymd_(new Date()), st = co.status.toLowerCase(), exp = co.expiry || null, left = exp ? dayNum_(exp) - dayNum_(today) : null;
   var base = { state: st, expiry: exp, days_left: left, valid: false, plan: co.plan };
@@ -208,6 +292,7 @@ function setup() {
     var ss = SpreadsheetApp.create(PRODUCT + ' - REGISTRY (owner only)'); p.setProperty('REGISTRY_ID', ss.getId());
     var c = ss.getSheets()[0]; c.setName('Companies'); c.getRange(1, 1, 1, CO_H.length).setValues([CO_H]);
     var a = ss.insertSheet('Audit'); a.getRange(1, 1, 1, 5).setValues([['Time', 'Company ID', 'Actor', 'Action', 'Detail']]);
+    phSheet_();
   }
   else { try { reg_().getSheetByName('Companies').getRange(1, 1, 1, CO_H.length).setValues([CO_H]); } catch (e) {} }   // adds the newest header cells to an older registry
   return 'Setup complete. Registry: ' + p.getProperty('REGISTRY_ID') + '. Now Deploy > New deployment > Web app (Execute as: Me, Access: Anyone) and paste its /exec URL into the app build.';
@@ -225,15 +310,21 @@ function registerStart_(req) {
   if (f.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email)) throw fail_('BAD_REQUEST', 'Enter a valid email address or leave it empty.');
   if (!validPin_(req.admin_pin, 6)) throw fail_('BAD_REQUEST', 'Administrator password must be 6-20 letters/numbers.');
   var mkey = mobKey_(f.mobile); if (mobileUsed_(mkey)) throw fail_('MOBILE_USED', 'A company is already registered with this mobile number, so a new free trial is not available. Sign in with your Company ID, or contact the app provider.');
-  var cid; for (var t = 0; t < 10; t++) { cid = 'FA' + rnd_(5, 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'); if (!loadCo_(cid)) break; }
-  var salt = rnd_(16, 'abcdef0123456789');
-  var co = { id: cid, name: f.name, adminName: f.adminName, mobile: f.mobile, email: f.email, btype: f.btype, expected: f.expected, address: f.address, google: '', sheetId: '', photosId: '', reportsId: '', status: 'Pending',
+  var salt = rnd_(16, 'abcdef0123456789'), cid, co;
+  // v3.8: the "one trial per mobile" check and the first registry row are saved under the lock, so two requests arriving together cannot both pass the check.
+  var lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    if (mobileUsed_(mkey)) throw fail_('MOBILE_USED', 'A company is already registered with this mobile number, so a new free trial is not available. Sign in with your Company ID, or contact the app provider.');
+    for (var t = 0; t < 10; t++) { cid = 'FA' + rnd_(5, 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'); if (!loadCo_(cid)) break; }
+    co = { id: cid, name: f.name, adminName: f.adminName, mobile: f.mobile, email: f.email, btype: f.btype, expected: f.expected, address: f.address, google: '', sheetId: '', photosId: '', reportsId: '', status: 'Pending',
     plan: 'Trial', expiry: '', limit: TRIAL_LIMIT, created: new Date().toISOString(), salt: salt, hash: sha_(salt + ':' + req.admin_pin), notes: '', rootId: '', mobileKey: mkey };
-  saveCo_(co);
+    saveCo_(co);
+  } finally { lock.releaseLock(); }
   try { createResources_(co); }
   catch (e) { console.error(e && e.stack || e); co.notes = 'Setup failed: ' + String(e.message || e).slice(0, 150); saveCo_(co); throw fail_('SERVER_ERROR', 'Could not create the company sheet. Please try again in a minute.'); }
   co.status = 'Trial'; co.plan = 'Trial'; co.expiry = addDays_(ymd_(new Date()), parseInt(P_().getProperty('TRIAL_DAYS') || TRIAL_DAYS_DEFAULT, 10));
   saveCo_(co); audit_(co.id, f.adminName, 'REGISTER_DONE', f.name);
+  try { var pl = LockService.getScriptLock(); pl.waitLock(25000); try { phSet_(f.mobile, co.id, 'ADMIN', 'ADMIN'); } finally { pl.releaseLock(); } } catch (pe) { console.error('phones: ' + pe); }   // v3.9: sign in with mobile
   return { company_id: co.id, expiry: co.expiry };
 }
 // Creates this company's spreadsheet + folders (owner's account). Photos folder is link-restricted by id: employees' photos open for
@@ -292,6 +383,7 @@ function empLicence_(e) {
   b.valid = true; b.message = (st === 'trial' ? 'Trial' : 'Active') + (exp ? ' - expires ' + exp : ''); return b;
 }
 function login_(req) {
+  if (!str_(req.id) && str_(req.mobile)) return loginMobile_(req);
   var cid = str_(req.company_id).toUpperCase(), id = str_(req.id).toUpperCase(), pin = str_(req.pin);
   if (!cid || !id || !pin) throw fail_('AUTH_BAD', 'Enter Company ID, user ID and PIN.');
   var fk = 'fail_' + cid + '_' + id, fails = lockCheck_(fk), co = loadCo_(cid);
@@ -312,7 +404,7 @@ function login_(req) {
 }
 function profile_(co, role, user) {
   var out = { role: role, company: { id: co.id, name: co.name, licence: coLicence_(co) } };
-  out.user = user ? { id: user.id, name: user.name, designation: user.designation, department: user.department, site: user.site, mobile: user.mobile, type: user.type } : { id: 'ADMIN', name: co.adminName };
+  out.user = user ? { id: user.id, name: user.name, designation: user.designation, department: user.department, site: user.site, mobile: user.mobile, type: user.type } : { id: 'ADMIN', name: co.adminName, mobile: co.mobile };
   return out;
 }
 function ctx_(req, roles) {
@@ -328,7 +420,7 @@ function ctx_(req, roles) {
   return { s: s, co: co, user: user };
 }
 function me_(req) {
-  var x = ctx_(req); var out = profile_(x.co, x.s.role, x.user);
+  var x = ctx_(req, ['EMPLOYEE', 'MANAGER', 'ADMIN']); var out = profile_(x.co, x.s.role, x.user);   // v3.8: the owner session has no company profile; it used to crash here
   if (x.s.role === 'EMPLOYEE') {
     autoOutSweep_(x.co, x.user.id);
     var a = attRecent_(x.co), open = findOpen_(a.v, x.user.id), today = ymd_(new Date()), last = null;
@@ -419,6 +511,7 @@ function checkin_(req) {
     var trash = function () { try { file.setTrashed(true); } catch (e) {} };
     for (var i = 1; i < v.length; i++) if (v[i][ea_('IN Key')] === idem && String(v[i][ea_('Employee ID')]) === emp.id) { trash(); return { duplicate: true, session: view_(v[i]) }; }
     if (findOpen_(v, emp.id)) { trash(); throw fail_('ALREADY_CHECKED_IN', 'You already have an open attendance session. Please log out first.'); }
+    if (rec.last >= ATT_ROW_LIMIT) { trash(); throw fail_('STORAGE_FULL', 'This company attendance sheet is full (Google Sheets limit). Please contact the developer to start a new year sheet.'); }   // v3.8: clear message instead of a Google error
     var row = []; for (var k = 0; k < ATT_H.length; k++) row.push('');
     var set = function (n, val) { row[ea_(n)] = val; };
     set('Ref', ref); set('Date', ymd_(now)); set('Employee ID', emp.id); set('Name', emp.name); set('Site', emp.site); set('IN Time', hm_(now));
@@ -609,13 +702,14 @@ function empAdd_(req) {
     var all = readEmps_(co), role = str_(req.role).toLowerCase() === 'manager' ? 'Manager' : 'Employee';
     var activeCount = all.filter(function (e) { return ['inactive', 'revoked'].indexOf(e.status.toLowerCase()) < 0; }).length;
     if (co.limit && activeCount >= co.limit) throw fail_('LIMIT_REACHED', 'Your plan allows ' + co.limit + ' users. Contact the app owner to increase the limit.');
-    var pin = str_(req.pin) || rnd_(6, '0123456789'); if (!validPin_(pin, 4)) throw fail_('BAD_REQUEST', 'PIN must be 4-20 letters/numbers.');
+    var pin = str_(req.password) || str_(req.pin) || rnd_(6, '0123456789'); if (!validPin_(pin, 4)) throw fail_('BAD_REQUEST', 'Password must be 4-20 letters or numbers.');
     var now = new Date().toISOString(), salt = rnd_(16, 'abcdef0123456789');
     var e = { id: nextId_(all, role), name: '', hash: hashPin_(salt, pin), salt: salt, role: role, status: 'Active', expiry: ymd_(new Date(Date.now() + 365 * 86400000)), mobile: '', designation: '', department: '', type: '', manager: '', site: '',
       lat: NaN, lng: NaN, radius: 200, created: now, updated: now, notes: '' };
     fieldsFrom_(req, e, all); if (!e.name) throw fail_('BAD_REQUEST', 'Employee name is required.');
-    ap_(co, 'Employees!A:S', [empRow_(e)]); C_().remove('er_' + co.id + '_' + e.id.toUpperCase()); audit_(co.id, 'ADMIN', 'EMP_ADD', e.id + ' ' + e.name);
-    return { employee: empPublic_(e), pin: pin };
+    mobileCheck_(co, all, e, req, true);
+    ap_(co, 'Employees!A:S', [empRow_(e)]); try { phSet_(e.mobile, co.id, e.id, role === 'Manager' ? 'MANAGER' : 'EMPLOYEE'); } catch (pe) { console.error('phones: ' + pe); } C_().remove('er_' + co.id + '_' + e.id.toUpperCase()); audit_(co.id, 'ADMIN', 'EMP_ADD', e.id + ' ' + e.name);
+    return { employee: empPublic_(e), pin: pin, password: pin, login_id: e.mobile };
   } finally { lock.releaseLock(); }
 }
 function empUpdate_(req) {
@@ -623,13 +717,15 @@ function empUpdate_(req) {
   var lock = LockService.getScriptLock(); lock.waitLock(25000);
   try {
     var all = readEmps_(co), id = str_(req.id).toUpperCase(), e = all.filter(function (z) { return z.id.toUpperCase() === id; })[0]; if (!e) throw fail_('NOT_FOUND', 'Employee not found.');
-    var wasOff = ['inactive', 'revoked'].indexOf(e.status.toLowerCase()) >= 0;
+    var wasOff = ['inactive', 'revoked'].indexOf(e.status.toLowerCase()) >= 0, oldMob = e.mobile;
     fieldsFrom_(req, e, all); e.updated = new Date().toISOString();
+    var mobChanged = mobKey_(oldMob) !== mobKey_(e.mobile); mobileCheck_(co, all, e, req, mobChanged);
     if (wasOff && ['inactive', 'revoked'].indexOf(e.status.toLowerCase()) < 0 && co.limit) {
       var others = all.filter(function (z) { return z.id !== e.id && ['inactive', 'revoked'].indexOf(z.status.toLowerCase()) < 0; }).length;
       if (others >= co.limit) throw fail_('LIMIT_REACHED', 'Your plan allows ' + co.limit + ' users. Switch someone else off first, or choose a bigger plan.');
     }
     wr_(co, 'Employees!A' + e.row + ':S' + e.row, [empRow_(e)]); C_().remove('er_' + co.id + '_' + e.id.toUpperCase()); audit_(co.id, 'ADMIN', 'EMP_UPDATE', e.id + ' ' + (req.status || ''));
+    if (mobChanged) { try { phSet_(e.mobile, co.id, e.id, e.role.toLowerCase() === 'manager' ? 'MANAGER' : 'EMPLOYEE'); } catch (pe) { console.error('phones: ' + pe); } }
     return { employee: empPublic_(e) };
   } finally { lock.releaseLock(); }
 }
@@ -638,10 +734,10 @@ function empResetPin_(req) {
   var lock = LockService.getScriptLock(); lock.waitLock(25000);
   try {
     var all = readEmps_(co), id = str_(req.id).toUpperCase(), e = all.filter(function (z) { return z.id.toUpperCase() === id; })[0]; if (!e) throw fail_('NOT_FOUND', 'Employee not found.');
-    var pin = str_(req.pin) || rnd_(6, '0123456789'); if (!validPin_(pin, 4)) throw fail_('BAD_REQUEST', 'PIN must be 4-20 letters/numbers.');
+    var pin = str_(req.password) || str_(req.pin) || rnd_(6, '0123456789'); if (!validPin_(pin, 4)) throw fail_('BAD_REQUEST', 'Password must be 4-20 letters or numbers.');
     e.salt = rnd_(16, 'abcdef0123456789'); e.hash = hashPin_(e.salt, pin); e.updated = new Date().toISOString();
-    wr_(co, 'Employees!A' + e.row + ':S' + e.row, [empRow_(e)]); C_().remove('er_' + co.id + '_' + e.id.toUpperCase()); C_().remove('fail_' + co.id + '_' + e.id.toUpperCase()); audit_(co.id, 'ADMIN', 'EMP_RESET_PIN', e.id);
-    return { id: e.id, pin: pin };
+    wr_(co, 'Employees!A' + e.row + ':S' + e.row, [empRow_(e)]); C_().remove('er_' + co.id + '_' + e.id.toUpperCase()); C_().remove('fail_' + co.id + '_' + e.id.toUpperCase()); if (mobKey_(e.mobile)) C_().remove('failm_' + mobKey_(e.mobile)); audit_(co.id, 'ADMIN', 'EMP_RESET_PIN', e.id);
+    return { id: e.id, pin: pin, password: pin, login_id: e.mobile };
   } finally { lock.releaseLock(); }
 }
 function companyInfo_(req) {
@@ -792,9 +888,11 @@ function pwEvents_(tail) {   // password events in time order; also the open req
 }
 // An administrator who forgot the password asks the owner. Needs no sign-in, so it is checked against the company's registered mobile number and limited.
 function adminForgotRequest_(req) {
-  var cid = str_(req.company_id).toUpperCase(), co = cid ? loadCo_(cid) : null, mk = mobKey_(req.mobile), cache = C_(), fk = 'pwreq_fail_' + (cid || 'x'), fails = parseInt(cache.get(fk) || '0', 10);
+  var cid = str_(req.company_id).toUpperCase(), mk = mobKey_(req.mobile), cache = C_();
+  if (!cid && mk) { try { phEnsure_(); var ad = phFind_(mk).filter(function (x) { return x.u === 'ADMIN'; })[0]; if (ad) cid = ad.c; } catch (pe) {} }   // v3.9: the company is found from the administrator's mobile
+  var co = cid ? loadCo_(cid) : null, fk = 'pwreq_fail_' + (cid || ('m' + mk.slice(0, 10))), fails = parseInt(cache.get(fk) || '0', 10);
   if (fails >= 5) throw fail_('TOO_MANY', 'Too many attempts. Please try again after one hour.');
-  if (!co || !mk || mk !== mobKeyOf_(co) || ['Pending', 'Deleted'].indexOf(co.status) >= 0) { cache.put(fk, String(fails + 1), 3600); throw fail_('AUTH_BAD', 'Company ID and registered mobile number do not match our records.'); }
+  if (!co || !mk || mk !== mobKeyOf_(co) || ['Pending', 'Deleted'].indexOf(co.status) >= 0) { cache.put(fk, String(fails + 1), 3600); throw fail_('AUTH_BAD', 'This mobile number is not a registered administrator number.'); }
   var pw = pwEvents_(auditTail_(2000)), mine = pw.events.filter(function (e) { return e.company_id === co.id && e.action === 'PW_REQUEST' && Date.parse(e.time) > Date.now() - 86400000; });
   if (pw.pending[co.id]) return { already_pending: true, message: 'Your request is already with the app owner. Please wait for the owner to contact you.' };
   if (mine.length >= 5) throw fail_('TOO_MANY', 'Too many requests today. Please contact the app owner directly.');
