@@ -211,7 +211,7 @@ function showLogin(msg, needCo) {
     <label id="pwLb">Password</label><input id="p" type="password" autocomplete="current-password" placeholder="Your password">
     <div id="coBox" class="${needCo ? '' : 'hidden'}"><label>Company code <span class="small">(only needed if asked)</span></label><input id="mco" autocapitalize="characters" value="${esc(needCo ? '' : '')}"></div>
     <button id="go">Sign in</button><div id="err" class="banner bad hidden" style="margin-top:12px"></div>
-    <div style="text-align:center;margin-top:12px"><a href="#" id="legTg" class="small">Sign in with Company ID and User ID instead</a></div><div style="text-align:center;margin-top:8px"><a href="#" id="fp" class="small">Administrator forgot password?</a></div>
+    <div id="legWrap" class="hidden" style="text-align:center;margin-top:12px"><a href="#" id="legTg" class="small">Sign in with Company ID and User ID instead</a></div><div style="text-align:center;margin-top:8px"><a href="#" id="fp" class="small">Administrator forgot password?</a></div>
 </div>
     <button class="ghost" id="reg">Register your company</button>
     <div style="text-align:center;margin-top:18px"><a href="#" id="own" class="small">Owner sign-in</a></div>
@@ -219,8 +219,8 @@ function showLogin(msg, needCo) {
   bindLegal(); g('fp').onclick = (e) => { e.preventDefault(); forgotDialog(); }; g('reg').onclick = showRegister; g('own').onclick = (e) => { e.preventDefault(); showOwnerLogin(); };
   const setLeg = (on) => { g('legBox').classList.toggle('hidden', !on); g('mobBox').classList.toggle('hidden', on); g('legTg').textContent = on ? 'Sign in with mobile number instead' : 'Sign in with Company ID and User ID instead'; g('pwLb').textContent = on ? 'Password / PIN' : 'Password'; g('legTg').dataset.on = on ? '1' : ''; };
   g('legTg').onclick = (e) => { e.preventDefault(); setLeg(!g('legTg').dataset.on); };
-  if (needCo === 'legacy') setLeg(true);
-  const fail = (e, id) => { if (/Enter Company ID, user ID and PIN/.test(e.message || '') && !g('legTg').dataset.on) { setLeg(true); e = { message: 'Please enter your Company ID and User ID once, then sign in.', code: '' }; } const err = g('err'); err.textContent = e.message; err.classList.remove('hidden'); if (e.code === 'NEED_COMPANY') g('coBox').classList.remove('hidden'); if (isLicence(e) && id === 'ADMIN') expiryPopup(e, { force: true }); };
+  if (needCo === 'legacy') { g('legWrap').classList.remove('hidden'); setLeg(true); }
+  const fail = (e, id) => { if (/Enter Company ID, user ID and PIN/.test(e.message || '') && !g('legTg').dataset.on) { g('legWrap').classList.remove('hidden'); setLeg(true); e = { message: 'Please enter your Company ID and User ID once, then sign in.', code: '' }; } const err = g('err'); err.textContent = e.message; err.classList.remove('hidden'); if (e.code === 'NEED_COMPANY') g('coBox').classList.remove('hidden'); if (isLicence(e) && id === 'ADMIN') expiryPopup(e, { force: true }); };
   g('go').onclick = async () => {
     const b = g('go'); g('err').classList.add('hidden');
     const mob = val('mob'), pw = val('p'), co = g('mco') ? val('mco').toUpperCase() : '';
