@@ -206,20 +206,28 @@ function showLogin(msg, needCo) {
   $app.innerHTML = `<div class="hero"><div class="mark">&#10003;</div><h1>Field Attendance</h1><div>Sign in with your mobile number</div></div>
     <div class="card"><h2 style="margin:0 0 4px">Sign in</h2>
     ${msg ? `<div class="banner bad" style="margin-top:12px">${esc(msg)}</div>` : ''}
-    <label>Login ID <span class="small">(your mobile number)</span></label><input id="mob" inputmode="tel" autocomplete="username" placeholder="10-digit mobile number" value="${esc(store.get('mob') || '')}">
-    <label>Password</label><input id="p" type="password" autocomplete="current-password" placeholder="Your password">
+    <div id="legBox" class="hidden"><label>Company ID</label><input id="co" autocapitalize="characters" autocomplete="off" value="${esc(store.get('co') || '')}"><label>User ID <span class="small">(Employee ID, or ADMIN)</span></label><input id="u" autocapitalize="characters" autocomplete="off" value="${esc(oldUid)}"></div>
+    <div id="mobBox"><label>Login ID <span class="small">(your mobile number)</span></label><input id="mob" inputmode="tel" autocomplete="username" placeholder="10-digit mobile number" value="${esc(store.get('mob') || '')}"></div>
+    <label id="pwLb">Password</label><input id="p" type="password" autocomplete="current-password" placeholder="Your password">
     <div id="coBox" class="${needCo ? '' : 'hidden'}"><label>Company code <span class="small">(only needed if asked)</span></label><input id="mco" autocapitalize="characters" value="${esc(needCo ? '' : '')}"></div>
     <button id="go">Sign in</button><div id="err" class="banner bad hidden" style="margin-top:12px"></div>
-    <div style="text-align:center;margin-top:12px"><a href="#" id="fp" class="small">Administrator forgot password?</a></div>
+    <div style="text-align:center;margin-top:12px"><a href="#" id="legTg" class="small">Sign in with Company ID and User ID instead</a></div><div style="text-align:center;margin-top:8px"><a href="#" id="fp" class="small">Administrator forgot password?</a></div>
 </div>
     <button class="ghost" id="reg">Register your company</button>
     <div style="text-align:center;margin-top:18px"><a href="#" id="own" class="small">Owner sign-in</a></div>
     ${legalLinks()}<div class="small" style="margin-top:12px;text-align:center">App v${APP_VERSION} · ${isNative ? 'phone app' : 'browser'}</div>`;
   bindLegal(); g('fp').onclick = (e) => { e.preventDefault(); forgotDialog(); }; g('reg').onclick = showRegister; g('own').onclick = (e) => { e.preventDefault(); showOwnerLogin(); };
-  const fail = (e, id) => { const err = g('err'); err.textContent = e.message; err.classList.remove('hidden'); if (e.code === 'NEED_COMPANY') g('coBox').classList.remove('hidden'); if (isLicence(e) && id === 'ADMIN') expiryPopup(e, { force: true }); };
+  const setLeg = (on) => { g('legBox').classList.toggle('hidden', !on); g('mobBox').classList.toggle('hidden', on); g('legTg').textContent = on ? 'Sign in with mobile number instead' : 'Sign in with Company ID and User ID instead'; g('pwLb').textContent = on ? 'Password / PIN' : 'Password'; g('legTg').dataset.on = on ? '1' : ''; };
+  g('legTg').onclick = (e) => { e.preventDefault(); setLeg(!g('legTg').dataset.on); };
+  if (needCo === 'legacy') setLeg(true);
+  const fail = (e, id) => { if (/Enter Company ID, user ID and PIN/.test(e.message || '') && !g('legTg').dataset.on) { setLeg(true); e = { message: 'Please enter your Company ID and User ID once, then sign in.', code: '' }; } const err = g('err'); err.textContent = e.message; err.classList.remove('hidden'); if (e.code === 'NEED_COMPANY') g('coBox').classList.remove('hidden'); if (isLicence(e) && id === 'ADMIN') expiryPopup(e, { force: true }); };
   g('go').onclick = async () => {
     const b = g('go'); g('err').classList.add('hidden');
     const mob = val('mob'), pw = val('p'), co = g('mco') ? val('mco').toUpperCase() : '';
+    if (g('legTg').dataset.on) {
+      const lco = val('co').toUpperCase(), lid = val('u').toUpperCase();
+      return busy(b, 'Signing in…', async () => { try { const r = await rawCall('login', { company_id: lco, id: lid, pin: pw }); applyLogin(r); store.del('mob'); store.set('co', lco); store.set('uid', lid); store.set('pin', pw); goHome(); } catch (e) { fail(e, lid); } });
+    }
     await busy(b, 'Signing in…', async () => {
       try {
         const r = await rawCall('login', { mobile: mob, password: pw, company_id: co }); applyLogin(r);
