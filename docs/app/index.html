@@ -25,9 +25,41 @@ nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid 
 nav button{margin:0;border-radius:0;background:none;color:var(--mut);font-size:11px;padding:10px 2px;flex:1;font-weight:600}nav button.on{color:var(--blue);box-shadow:inset 0 3px 0 var(--blue)}nav button i{display:block;font-style:normal;font-size:20px}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:9;display:flex;align-items:center;justify-content:center;padding:16px}.modal .box{background:#fff;border-radius:14px;padding:14px;max-width:520px;width:100%;max-height:92vh;overflow:auto}
 .sec{font-size:13px;font-weight:700;color:var(--navy);margin:14px 0 4px;text-transform:uppercase;letter-spacing:.04em}
+body{background:linear-gradient(180deg,#e9f0fc 0,#f6f8fd 260px,#f6f8fd 100%) fixed}
+header{box-shadow:0 4px 16px rgba(11,58,140,.25)}header b{letter-spacing:.2px}
+.card{border-radius:18px;box-shadow:0 6px 22px rgba(11,58,140,.09)}
+button{background:linear-gradient(135deg,#1a73ea,#0b4fb3);box-shadow:0 3px 10px rgba(21,101,216,.25);transition:transform .08s,box-shadow .2s}button:active{transform:scale(.98)}
+button.green{background:linear-gradient(135deg,#27ae60,#17803a);box-shadow:0 3px 10px rgba(30,142,62,.3)}button.red{background:linear-gradient(135deg,#e53935,#b71c1c);box-shadow:0 3px 10px rgba(198,40,40,.3)}
+button.ghost{background:var(--lblue);box-shadow:none}nav button.on,nav button{box-shadow:none}
+nav{background:rgba(255,255,255,.94);backdrop-filter:blur(8px);border-radius:18px 18px 0 0;box-shadow:0 -6px 20px rgba(11,58,140,.12);border-top:0}
+nav button{background:none}nav button.on{color:var(--blue);background:linear-gradient(180deg,#e8f0fe,#fff);box-shadow:inset 0 3px 0 var(--blue);border-radius:14px 14px 0 0}
+.me{display:flex;gap:14px;align-items:center;background:linear-gradient(135deg,#0b3a8c,#1565d8 70%,#3b8cff);color:#fff;border-radius:20px;padding:18px;margin-bottom:14px;box-shadow:0 10px 26px rgba(11,58,140,.28)}
+.me .av{width:56px;height:56px;border-radius:50%;background:#fff;color:#0b3a8c;font-weight:800;font-size:22px;display:flex;align-items:center;justify-content:center;flex:none}
+.me .nm{font-size:20px;font-weight:800}.me .small{color:#d6e4ff}
+.stat{border-left:5px solid #c3cfe2;border-radius:14px}.stat.g{border-left-color:#27ae60}.stat.b{border-left-color:#1565d8}.stat.a{border-left-color:#f5a623}.stat.r{border-left-color:#e53935}.stat.p{border-left-color:#8e44ad}
+.stat.g b{color:#17803a}.stat.a b{color:#b7791f}.stat.r b{color:#c62828}.stat b{font-size:30px}
+#in.big{animation:pulse 2.4s ease-out infinite}@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(39,174,96,.45)}70%{box-shadow:0 0 0 18px rgba(39,174,96,0)}100%{box-shadow:0 0 0 0 rgba(39,174,96,0)}}
+.seg{display:flex;background:#e3ebf8;border-radius:12px;padding:3px;margin:10px 0}.seg button{margin:0;padding:9px;font-size:14px;background:none;color:var(--navy);box-shadow:none;border-radius:10px}.seg button.on{background:#fff;box-shadow:0 2px 6px rgba(11,58,140,.15)}
+.mnav{display:flex;align-items:center;justify-content:space-between;gap:8px}.mnav button{width:46px;margin:0;padding:10px;background:var(--lblue);color:var(--navy);box-shadow:none}.mnav b{font-size:18px}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.cal .dow{text-align:center;font-size:11px;font-weight:700;color:var(--mut);padding:4px 0}
+.cd{border-radius:10px;min-height:58px;padding:4px 2px;text-align:center;background:#f0f3f9;color:#8a94a6;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:1px;cursor:pointer}.cd.blank{background:none;cursor:default}
+.cd b{font-size:13px}.cd i{font-style:normal;font-size:10px;line-height:1.15;font-weight:600}
+.cd.ok{background:#d9f3e2;color:#14532d}.cd.half{background:#ffe9b8;color:#7a4b00}.cd.open{background:#dbe8ff;color:#0b3a8c}.cd.abs{background:#fde6e6;color:#8a1c1c}.cd.off{background:#eceff5;color:#aab3c3}.cd.fut{background:#f6f8fc;color:#b9c1d0}
+.cd.hi{background:#bfe9cc;color:#0f4d27}.cd.mid{background:#e3f4e8;color:#14532d}.cd.lo{background:#ffe9b8;color:#7a4b00}.cd.today{outline:2px solid var(--blue)}
+.leg{display:flex;flex-wrap:wrap;gap:10px;font-size:11px;color:var(--mut);margin-top:10px}.leg span:before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px;background:var(--c)}
+.rings{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}.rg{background:#fff;border-radius:16px;padding:12px;display:flex;gap:10px;align-items:center;box-shadow:0 3px 12px rgba(11,58,140,.08)}
+.rg .o{--p:0;width:58px;height:58px;border-radius:50%;background:conic-gradient(var(--c,#27ae60) calc(var(--p)*1%),#e5e9f0 0);display:flex;align-items:center;justify-content:center;flex:none}.rg .o b{width:44px;height:44px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--navy)}
+.rg span{font-size:12px;color:var(--mut);line-height:1.25}
+.bars{display:flex;align-items:flex-end;gap:2px;height:90px;margin-top:8px}.bars div{flex:1;background:linear-gradient(180deg,#3b8cff,#1565d8);border-radius:3px 3px 0 0;min-height:2px}.bars div.z{background:#dfe5f1}
+.bl{display:flex;justify-content:space-between;font-size:10px;color:var(--mut)}
+table.rt{width:100%;border-collapse:collapse;font-size:13px}table.rt th,table.rt td{padding:8px 4px;border-bottom:1px solid #e5e9f0;text-align:center}table.rt th:first-child,table.rt td:first-child{text-align:left}
+#net{position:fixed;inset:0;z-index:20;background:rgba(11,30,70,.45);display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:#fff;text-align:center;padding:24px}
+#net.on{display:flex}#net .sp{width:60px;height:60px;border-radius:50%;border:6px solid rgba(255,255,255,.3);border-top-color:#fff;animation:spin .9s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+#net b{font-size:18px}#net span{font-size:14px;opacity:.9;max-width:300px}
+@media (prefers-reduced-motion:reduce){#in.big{animation:none}#net .sp{animation-duration:2.5s}}
 </style></head>
 <body>
 <header><b id="hdr">Field Attendance</b><span id="who" class="small" style="color:#d6e4ff"></span></header>
-<main id="app"></main><div id="nav"></div>
+<main id="app"></main><div id="net"><div class="sp"></div><b id="netT">Working…</b><span id="netS">Talking to the server. Please wait.</span></div><div id="nav"></div>
 <script src="config.js"></script><script src="xlsx.bundle.js"></script><script src="excel.js"></script><script src="app.js"></script>
 </body></html>

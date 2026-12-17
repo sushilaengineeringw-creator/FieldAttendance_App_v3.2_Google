@@ -9,7 +9,7 @@ window.addEventListener('unhandledrejection', (e) => showFatal(e.reason && e.rea
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }, del: (k) => { try { localStorage.removeItem(k); } catch {} } };
 const serverUrl = () => (store.get('server_url') || window.APP_CONFIG.SERVER_URL).trim();
-const APP_VERSION = '3.9';
+const APP_VERSION = '3.10';
 const cfgUrl = (k) => { const v = String((window.APP_CONFIG && window.APP_CONFIG[k]) || '').trim(); return /^https:\/\//.test(v) ? v : ''; };
 const cap = window.Capacitor;
 const isNative = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
@@ -28,7 +28,19 @@ const plugin = (name) => {
 const S = { token: null, role: null, user: null, company: null, me: null, offset: 0, timer: null, poll: null, tab: 'dash' };
 
 class ApiError extends Error { constructor(m, code, data) { super(m); this.code = code; this.data = data; } }
+let netN = 0, netT1 = 0, netT2 = 0;
+function netShow(on) {
+  const el = g('net'); if (!el) return;
+  clearTimeout(netT1); clearTimeout(netT2);
+  if (on) { netT1 = setTimeout(() => { g('netT').textContent = 'Working…'; g('netS').textContent = 'Talking to the server. Please wait.'; el.classList.add('on'); netT2 = setTimeout(() => { g('netT').textContent = 'Still working…'; g('netS').textContent = 'The server is a little slow right now. Please do not close the app.'; }, 7000); }, 350); }
+  else el.classList.remove('on');
+}
 async function rawCall(action, payload = {}) {
+  const quiet = !!payload._quiet; if (quiet) { payload = { ...payload }; delete payload._quiet; }
+  if (!quiet && ++netN === 1) netShow(true);
+  try { return await rawCall2(action, payload); } finally { if (!quiet && --netN <= 0) { netN = 0; netShow(false); } }
+}
+async function rawCall2(action, payload = {}) {
   let res;
   try { res = await fetch(serverUrl(), { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, ...payload }) }); }
   catch { throw new ApiError('Cannot reach the server. Check your internet connection. Nothing was recorded.', 'NETWORK'); }
@@ -206,20 +218,28 @@ function showLogin(msg, needCo) {
   $app.innerHTML = `<div class="hero"><div class="mark">&#10003;</div><h1>Field Attendance</h1><div>Sign in with your mobile number</div></div>
     <div class="card"><h2 style="margin:0 0 4px">Sign in</h2>
     ${msg ? `<div class="banner bad" style="margin-top:12px">${esc(msg)}</div>` : ''}
-    <label>Login ID <span class="small">(your mobile number)</span></label><input id="mob" inputmode="tel" autocomplete="username" placeholder="10-digit mobile number" value="${esc(store.get('mob') || '')}">
-    <label>Password</label><input id="p" type="password" autocomplete="current-password" placeholder="Your password">
+    <div id="legBox" class="hidden"><label>Company ID</label><input id="co" autocapitalize="characters" autocomplete="off" value="${esc(store.get('co') || '')}"><label>User ID <span class="small">(Employee ID, or ADMIN)</span></label><input id="u" autocapitalize="characters" autocomplete="off" value="${esc(oldUid)}"></div>
+    <div id="mobBox"><label>Login ID <span class="small">(your mobile number)</span></label><input id="mob" inputmode="tel" autocomplete="username" placeholder="10-digit mobile number" value="${esc(store.get('mob') || '')}"></div>
+    <label id="pwLb">Password</label><input id="p" type="password" autocomplete="current-password" placeholder="Your password">
     <div id="coBox" class="${needCo ? '' : 'hidden'}"><label>Company code <span class="small">(only needed if asked)</span></label><input id="mco" autocapitalize="characters" value="${esc(needCo ? '' : '')}"></div>
     <button id="go">Sign in</button><div id="err" class="banner bad hidden" style="margin-top:12px"></div>
-    <div style="text-align:center;margin-top:12px"><a href="#" id="fp" class="small">Administrator forgot password?</a></div>
+    <div id="legWrap" class="hidden" style="text-align:center;margin-top:12px"><a href="#" id="legTg" class="small">Sign in with Company ID and User ID instead</a></div><div style="text-align:center;margin-top:8px"><a href="#" id="fp" class="small">Administrator forgot password?</a></div>
 </div>
     <button class="ghost" id="reg">Register your company</button>
     <div style="text-align:center;margin-top:18px"><a href="#" id="own" class="small">Owner sign-in</a></div>
     ${legalLinks()}<div class="small" style="margin-top:12px;text-align:center">App v${APP_VERSION} · ${isNative ? 'phone app' : 'browser'}</div>`;
   bindLegal(); g('fp').onclick = (e) => { e.preventDefault(); forgotDialog(); }; g('reg').onclick = showRegister; g('own').onclick = (e) => { e.preventDefault(); showOwnerLogin(); };
-  const fail = (e, id) => { const err = g('err'); err.textContent = e.message; err.classList.remove('hidden'); if (e.code === 'NEED_COMPANY') g('coBox').classList.remove('hidden'); if (isLicence(e) && id === 'ADMIN') expiryPopup(e, { force: true }); };
+  const setLeg = (on) => { g('legBox').classList.toggle('hidden', !on); g('mobBox').classList.toggle('hidden', on); g('legTg').textContent = on ? 'Sign in with mobile number instead' : 'Sign in with Company ID and User ID instead'; g('pwLb').textContent = on ? 'Password / PIN' : 'Password'; g('legTg').dataset.on = on ? '1' : ''; };
+  g('legTg').onclick = (e) => { e.preventDefault(); setLeg(!g('legTg').dataset.on); };
+  if (needCo === 'legacy') { g('legWrap').classList.remove('hidden'); setLeg(true); }
+  const fail = (e, id) => { if (/Enter Company ID, user ID and PIN/.test(e.message || '') && !g('legTg').dataset.on) { g('legWrap').classList.remove('hidden'); setLeg(true); e = { message: 'Please enter your Company ID and User ID once, then sign in.', code: '' }; } const err = g('err'); err.textContent = e.message; err.classList.remove('hidden'); if (e.code === 'NEED_COMPANY') g('coBox').classList.remove('hidden'); if (isLicence(e) && id === 'ADMIN') expiryPopup(e, { force: true }); };
   g('go').onclick = async () => {
     const b = g('go'); g('err').classList.add('hidden');
     const mob = val('mob'), pw = val('p'), co = g('mco') ? val('mco').toUpperCase() : '';
+    if (g('legTg').dataset.on) {
+      const lco = val('co').toUpperCase(), lid = val('u').toUpperCase();
+      return busy(b, 'Signing in…', async () => { try { const r = await rawCall('login', { company_id: lco, id: lid, pin: pw }); applyLogin(r); store.del('mob'); store.set('co', lco); store.set('uid', lid); store.set('pin', pw); goHome(); } catch (e) { fail(e, lid); } });
+    }
     await busy(b, 'Signing in…', async () => {
       try {
         const r = await rawCall('login', { mobile: mob, password: pw, company_id: co }); applyLogin(r);
@@ -331,6 +351,12 @@ function stamp(dataUrl, lines) {
 
 let flow = null;   // one idempotency key per check-in attempt so retries never create duplicates
 // One-time notice before the first check-in (what is recorded and who can see it). Shown before the camera / location permission prompts.
+function punchReminder(next) {
+  const m = modal(`<div style="text-align:center"><div style="font-size:46px">⏰</div><h3 style="margin:4px 0 8px">Remember: punch IN and punch OUT</h3>
+    <div style="font-size:15px;line-height:1.5">Punch <b>IN</b> when your duty starts and punch <b>OUT</b> after your duty is over.<br><b style="color:#c62828">If you forget to punch OUT, the day is counted as a HALF DAY.</b></div></div>
+    <button class="green" id="rok">OK, I will punch OUT</button><button class="ghost" id="rno">Cancel</button>`);
+  m.querySelector('#rno').onclick = () => m.close(); m.querySelector('#rok').onclick = () => { m.close(); next(); };
+}
 function needNotice(next) {
   if (store.get('notice_ok') === '1') return next();
   const m = modal(`<h3 style="margin:0 0 8px">Before you mark attendance</h3><div style="font-size:15px;line-height:1.5">When you <b>log in</b> for the day the app takes a <b>photo with the front camera</b> and records your <b>GPS location</b>. When you <b>log out</b> it records your <b>location</b> only. This happens only when you tap the button; the app does not track you in the background.<br><br>Your employer (company administrator and your manager) can see the time, place and photo. Your phone will now ask for Camera and Location permission: please choose <b>Allow</b>.</div>
@@ -412,15 +438,70 @@ function showResult(title, r, img) {
     ${out ? `<div class="row"><span>Check-out</span><span>${esc(s.out_time)}</span></div><div class="row"><span>Working hours</span><b>${esc(s.duration)}</b></div>` : ''}
     <div class="row"><span>Location</span><a href="${mapLink(lat, lng)}" target="_blank" rel="noopener">${lat.toFixed(5)}, ${lng.toFixed(5)}</a></div>
     <div class="row"><span>GPS accuracy</span><span>about ${Math.round(Number(out ? s.out_acc : s.in_acc) || 0)} m</span></div>${img ? `<img class="thumb" src="${img}">` : ''}</div>
-    <button id="ok">Done</button>`;
+    <div class="banner info">⏰ Every day: punch <b>IN</b> when duty starts and punch <b>OUT</b> after duty is over. No punch-out = half day.</div><button id="ok">Done</button>`;
   g('ok').onclick = goHome;
 }
-async function showHistory() {
-  try {
-    const { sessions } = await call('history');
-    $app.innerHTML = `<div class="card"><h3 style="margin:0 0 6px">Attendance history</h3>${sessions.map(s => `<div class="hist"><b>${fmtDate(s.date)}</b> &nbsp; IN ${esc(s.in_time)} → ${s.out_time ? 'OUT ' + esc(s.out_time) + ' (' + esc(s.duration) + ')' + (s.auto_out ? ' <span class="chip">Auto mark-out (12 h)</span>' : '') : '<span style="color:#b7791f">not logged out</span>'}<br><span class="small">${esc(s.site || '')} · ${esc(s.ref)}</span></div>`).join('') || '<div class="small">No records yet.</div>'}</div><button class="ghost" id="bk">Back</button>`;
-    g('bk').onclick = goHome;
-  } catch (e) { toast(e.message); }
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function monthShift(ym, n) { let [y, m] = ym.split('-').map(Number); m += n; while (m > 12) { m -= 12; y++; } while (m < 1) { m += 12; y--; } return y + '-' + String(m).padStart(2, '0'); }
+function monthTitle(ym) { const [y, m] = ym.split('-').map(Number); return MONTHS[m - 1] + ' ' + y; }
+function calGrid(ym, cell) {
+  const [y, m] = ym.split('-').map(Number), first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(), n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  let h = '<div class="cal">' + ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(d => `<div class="dow">${d}</div>`).join('');
+  for (let i = 0; i < first; i++) h += '<div class="cd blank"></div>';
+  for (let d = 1; d <= n; d++) { const date = ym + '-' + String(d).padStart(2, '0'); h += cell(d, date, new Date(Date.UTC(y, m - 1, d)).getUTCDay()); }
+  return h + '</div>';
+}
+// one person's days from their sessions: first IN, last OUT, half-day when any session was never logged out by the person
+function personDays(sessions) {
+  const by = {}; sessions.forEach(x => { (by[x.date] = by[x.date] || []).push(x); });
+  const out = {};
+  Object.keys(by).forEach(d => {
+    const l = by[d].slice().sort((p, q) => String(p.in_time).localeCompare(String(q.in_time))), first = l[0], last = l[l.length - 1];
+    const open = l.some(x => !x.out_time && x.status !== 'CLOSED'), auto = l.some(x => x.auto_out);
+    out[d] = { in: first.in_time, out: open ? '' : last.out_time, open, half: auto || (open && d < todayIST()), list: l, on: first.in_on || first.in_on_site || '' };
+  });
+  return out;
+}
+function personCell(days, today) {
+  return (d, date, dow) => {
+    const x = days[date]; let cls = 'fut', body = '';
+    if (x) { cls = x.half ? 'half' : x.open ? 'open' : 'ok'; body = `<i>${esc(x.in)}</i><i>${x.half ? 'no OUT' : x.open ? 'on duty' : esc(x.out)}</i>`; }
+    else if (date < today) cls = dow === 0 ? 'off' : 'abs';
+    else if (dow === 0) cls = 'off';
+    return `<div class="cd ${cls}${date === today ? ' today' : ''}" data-d="${date}"><b>${d}</b>${body}</div>`;
+  };
+}
+const CAL_LEGEND = `<div class="leg"><span style="--c:#d9f3e2">Present (IN / OUT)</span><span style="--c:#ffe9b8">Half day (no OUT)</span><span style="--c:#fde6e6">Absent</span><span style="--c:#eceff5">Sunday</span></div>`;
+function dayDetail(date, x, who) {
+  const L = (lat, lng) => lat !== null && lat !== undefined && lat !== '' ? ` <a href="${mapLink(lat, lng)}" target="_blank" rel="noopener">map</a>` : '';
+  const m = modal(`<h3 style="margin:0 0 4px">${fmtDate(date)}${who ? ' · ' + esc(who) : ''}</h3>${x.half ? '<div class="banner warn">No punch-out was recorded. This day counts as a <b>half day</b>.</div>' : ''}
+    ${x.list.map(s => `<div class="hist"><div class="row"><span>IN</span><b>${esc(s.in_time)}${L(s.in_lat, s.in_lng)}</b></div><div class="row"><span>OUT</span><b>${s.out_time ? esc(s.out_time) + L(s.out_lat, s.out_lng) : '—'}</b></div>
+      ${s.duration || s.hours ? `<div class="row"><span>Working time</span><span>${esc(s.duration || s.hours + ' h')}</span></div>` : ''}${s.in_on || s.in_on_site ? `<div class="row"><span>At work location</span><span>${esc(s.in_on || s.in_on_site)}</span></div>` : ''}${s.auto_out ? '<div class="small">Marked out automatically after 12 hours</div>' : ''}</div>`).join('')}
+    <button class="ghost" id="dx">Close</button>`);
+  m.querySelector('#dx').onclick = () => m.close();
+}
+async function showHistory() { S.cm = todayIST().slice(0, 7); S.cv = 'cal'; drawMyAtt(); }
+async function drawMyAtt() {
+  const ym = S.cm, today = todayIST(); let sessions;
+  try { const r = await call('my_month', { month: ym }); sessions = r.sessions; }
+  catch (e) {
+    if (e.code === 'BAD_REQUEST' && /Unknown request/.test(e.message)) { try { const h = await call('history'); sessions = h.sessions.filter(x => String(x.date).slice(0, 7) === ym); } catch (e2) { return toast(e2.message); } }   // older server: show what it has
+    else return toast(e.message);
+  }
+  const days = personDays(sessions), keys = Object.keys(days);
+  const present = keys.filter(k => !days[k].half).length, half = keys.filter(k => days[k].half).length;
+  const [yy, mm] = ym.split('-').map(Number), nd = new Date(Date.UTC(yy, mm, 0)).getUTCDate(); let absent = 0;
+  for (let d = 1; d <= nd; d++) { const dt = ym + '-' + String(d).padStart(2, '0'); if (dt < today && !days[dt] && new Date(Date.UTC(yy, mm - 1, d)).getUTCDay() !== 0) absent++; }
+  const list = sessions.slice().sort((p, q) => (q.date + q.in_time).localeCompare(p.date + p.in_time));
+  $app.innerHTML = `<div class="card"><div class="mnav"><button id="pm">‹</button><b>${monthTitle(ym)}</b><button id="nm" ${ym >= today.slice(0, 7) ? 'disabled style="opacity:.35"' : ''}>›</button></div>
+    <div class="grid" style="margin-top:12px"><div class="stat g"><b>${present}</b><span>Present</span></div><div class="stat a"><b>${half}</b><span>Half day</span></div></div>
+    <div class="seg"><button id="vc" class="${S.cv === 'cal' ? 'on' : ''}">📅 Calendar</button><button id="vl" class="${S.cv === 'list' ? 'on' : ''}">☰ List</button></div>
+    ${S.cv === 'cal' ? calGrid(ym, personCell(days, today)) + CAL_LEGEND + '<div class="small" style="margin-top:8px">Tap a day to see details. Absent days this month: ' + absent + '.</div>'
+      : (list.length ? list.map(x => `<div class="hist"><b>${fmtDate(x.date)}</b> &nbsp; IN ${esc(x.in_time)} → ${x.out_time ? 'OUT ' + esc(x.out_time) + ' (' + esc(x.duration || '') + ')' + (x.auto_out ? ' <span class="chip">Auto mark-out (12 h)</span>' : '') : '<span style="color:#b7791f">not logged out · half day</span>'}</div>`).join('') : '<div class="small">No attendance in this month.</div>')}</div>
+    <div class="banner warn">⚠ Always punch <b>OUT</b> after duty. If you do not, the day is a <b>half day</b>.</div><button class="ghost" id="bk">Back</button>`;
+  g('bk').onclick = goHome; g('pm').onclick = () => { S.cm = monthShift(ym, -1); drawMyAtt(); }; g('nm').onclick = () => { if (ym < today.slice(0, 7)) { S.cm = monthShift(ym, 1); drawMyAtt(); } };
+  g('vc').onclick = () => { S.cv = 'cal'; drawMyAtt(); }; g('vl').onclick = () => { S.cv = 'list'; drawMyAtt(); };
+  $app.querySelectorAll('.cd[data-d]').forEach(c => { c.onclick = () => { const x = days[c.dataset.d]; if (x) dayDetail(c.dataset.d, x); }; });
 }
 
 // ---------------- home routing ----------------
@@ -438,7 +519,7 @@ async function loadEmployee() {
   try { S.me = await call('me'); } catch (e) { if (e.code === 'NETWORK' || e.code === 'BAD_REPLY') return showOffline(e.message); return; }
   clearInterval(S.poll); S.poll = setInterval(() => { if (!document.hidden) refreshMe(); }, 120000); renderEmployee();   // v3.6: every 2 minutes and never while the app is in the background (fewer calls, less battery / data)
 }
-async function refreshMe() { try { S.me = await call('me'); if (!flow && S.role === 'EMPLOYEE' && g('hs')) renderEmployee(); } catch {} }
+async function refreshMe() { try { S.me = await call('me', { _quiet: true }); if (!flow && S.role === 'EMPLOYEE' && g('hs')) renderEmployee(); } catch {} }
 function showOffline(m) { $app.innerHTML = `<div class="card"><div class="banner bad">${esc(m)}</div><button id="rt">Retry</button></div>`; g('rt').onclick = goHome; }
 function renderEmployee() {
   const { user: e, company: c, open_session: o, last_session: last } = S.me, l = c.licence; S.user = e;
@@ -451,28 +532,28 @@ function renderEmployee() {
     status = `<div class="banner ok">Today: IN ${esc(last.in_time)} → OUT ${esc(last.out_time)}${last.auto_out ? ' (auto mark-out after 12 h)' : ''} · Working hours ${esc(last.duration || '')}</div>`;
     action = `<button class="green big" id="in">LOGIN AGAIN</button>`;
   } else { status = `<div class="banner warn">Attendance not marked today.</div>`; action = `<button class="green big" id="in">LOGIN (MARK ATTENDANCE)</button>`; }
-  $app.innerHTML = `<div class="card"><div style="font-size:20px;font-weight:700">${esc(e.name)}</div><div class="small">${esc(c.name)}</div>
-    <div class="row"><span>Login ID</span><b>${esc(e.mobile || e.id)}</b></div>
-    <div class="row"><span>Today</span><span>${fmtDate(todayIST())}</span></div></div>
-    <div class="banner ${l.state === 'trial' ? 'warn' : 'ok'}">${esc(l.message)}</div>${status}${action}
-    ${quickLinks()}<button class="ghost" id="hs">Attendance history</button><button class="ghost" id="lo">Sign out</button>
+  const ini = String(e.name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  const remind = o ? `<div class="banner warn">⚠ <b>Remember:</b> tap LOGOUT when your duty is over. No logout = <b>HALF DAY</b>.</div>` : `<div class="small" style="margin:-4px 2px 10px">⏰ Punch IN at duty start and punch OUT after duty. No punch-out = half day.</div>`;
+  $app.innerHTML = `<div class="me"><div class="av">${esc(ini)}</div><div><div class="nm">${esc(e.name)}</div><div class="small">${esc(c.name)}</div><div class="small">${fmtDate(todayIST())} · Login ID ${esc(e.mobile || e.id)}</div></div></div>
+    ${l.state === 'trial' || !l.valid ? `<div class="banner ${l.state === 'trial' ? 'warn' : 'bad'}">${esc(l.message)}</div>` : ''}${status}${remind}${action}
+    ${quickLinks()}<button class="ghost" id="hs">📅 My attendance calendar</button><button class="ghost" id="lo">Sign out</button>
     <div class="small" style="margin-top:12px;text-align:center">Your photo and GPS location are recorded at login, and GPS location at logout, for attendance purposes only.</div>
     <div class="small" style="margin-top:8px;text-align:center">App v${APP_VERSION} · ${isNative ? 'phone app' : 'browser'}</div>`;
   if (o) { const tick = () => { if (g('tm')) g('tm').textContent = dur(serverNow() - new Date(o.in_ts)); }; tick(); clearInterval(S.timer); S.timer = setInterval(tick, 20000); }
-  if (g('in')) g('in').onclick = () => needNotice(startCheckIn); if (g('out')) g('out').onclick = doCheckOut;
+  if (g('in')) g('in').onclick = () => needNotice(() => punchReminder(startCheckIn)); if (g('out')) g('out').onclick = doCheckOut;
   g('hs').onclick = showHistory; g('lo').onclick = confirmSignOut; bindQuick();
   if (l.valid) closeExpiryPopup();   // staff: the banner above says what is wrong; no popup
   if (o && serverNow() - new Date(o.in_ts) >= 12 * 3600000 && S.autoChk !== o.in_ts) { S.autoChk = o.in_ts; refreshMe(); }   // 12 h passed: the server closes the session when it is read
 }
 
 // ---------------- admin / manager shell ----------------
-const TABS = [['dash', '📊', 'Dashboard'], ['emps', '👥', 'Employees'], ['loc', '📍', 'Location'], ['rep', '📑', 'Reports'], ['co', '🏢', 'Company']];
+const TABS = [['dash', '📊', 'Dashboard'], ['emps', '👥', 'Employees'], ['loc', '📍', 'Location'], ['cal', '🗓️', 'Calendar'], ['rep', '📑', 'Reports'], ['co', '🏢', 'Company']];
 function showTab(id) {
   S.tab = id; stopTimers(); $app.className = 'pad'; setHeader((S.role === 'ADMIN' ? 'Admin' : 'Manager') + ' · ' + (S.company ? S.company.id : ''));
   $nav.innerHTML = '<nav>' + TABS.map(([k, ic, nm]) => `<button data-t="${k}" class="${k === id ? 'on' : ''}"><i>${ic}</i>${nm}</button>`).join('') + '</nav>';
   $nav.querySelectorAll('button').forEach(b => { b.onclick = () => showTab(b.dataset.t); });
   $app.innerHTML = '<div class="small" style="text-align:center;padding:30px">Loading…</div>';
-  ({ dash: renderDash, emps: renderEmps, loc: renderLoc, rep: renderRep, co: renderCo })[id]().catch((e) => { if (isLicence(e)) { $app.innerHTML = licenceBlock(e) + quickLinks(); bindPay(); bindQuick(); expiryPopup(e); return; } if (e.code !== 'SESSION_EXPIRED') $app.innerHTML = `<div class="banner bad">${esc(e.message)}</div><button id="rt">Retry</button>`; if (g('rt')) g('rt').onclick = () => showTab(id); });
+  ({ dash: renderDash, emps: renderEmps, loc: renderLoc, cal: renderCal, rep: renderRep, co: renderCo })[id]().catch((e) => { if (isLicence(e)) { $app.innerHTML = licenceBlock(e) + quickLinks(); bindPay(); bindQuick(); expiryPopup(e); return; } if (e.code !== 'SESSION_EXPIRED') $app.innerHTML = `<div class="banner bad">${esc(e.message)}</div><button id="rt">Retry</button>`; if (g('rt')) g('rt').onclick = () => showTab(id); });
 }
 function dashList(title, rows, kind) {
   const hm = (t) => esc(String(t || '').slice(0, 5));
@@ -482,12 +563,12 @@ function dashList(title, rows, kind) {
   return `<div class="card"><b>${title} (${rows.length})</b>${rows.length ? rows.map(row).join('') : '<div class="small" style="margin-top:6px">Nobody yet.</div>'}</div>`;
 }
 function drawDash(d) {
-  const l = d.licence, st = (n, t) => `<div class="stat"><b>${n}</b><span>${t}</span></div>`, now = new Date();
+  const l = d.licence, st = (n, t, c) => `<div class="stat ${c || ''}"><b>${n}</b><span>${t}</span></div>`, now = new Date();
   const pl = d.present_list || [], al = d.absent_list || [];
   $app.innerHTML = `<div class="small" style="margin-bottom:8px">${esc(S.company.name)} · ${fmtDate(d.today)} · <span style="color:var(--green)">● Live</span> · updated ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</div>
     ${S.role === 'ADMIN' ? pendingBanner(d.plan_request) : ''}${l.valid ? '' : `<div class="banner bad">${esc(l.message)}</div>`}${l.valid && l.days_left !== null && l.days_left <= 7 ? `<div class="banner warn">${esc(l.message)}</div>` : ''}
-    <div class="grid">${st(d.total_employees, 'Total employees')}${st(d.active_employees, 'Active employees')}${st(d.present_today, "Today's present")}${st(d.absent_today, "Today's absent")}
-    ${st(d.logged_in_now, 'Currently logged in')}${st(d.completed_checkouts, 'Completed check-outs')}${st(d.missed_checkouts, 'Missed check-outs (earlier days)')}${st(d.month_attendance_days, 'Attendance days this month')}</div>
+    <div class="grid">${st(d.total_employees, 'Total employees', 'b')}${st(d.active_employees, 'Active employees', 'b')}${st(d.present_today, "Today's present", 'g')}${st(d.absent_today, "Today's absent", 'r')}
+    ${st(d.logged_in_now, 'Currently logged in', 'g')}${st(d.completed_checkouts, 'Completed check-outs', 'p')}${st(d.missed_checkouts, 'Missed check-outs (earlier days)', 'a')}${st(d.month_attendance_days, 'Attendance days this month', 'b')}</div>
     <div style="height:14px"></div>${d.present_list ? dashList('Present today', pl, 'present') + dashList('Not marked yet', al, 'absent') : ''}
     ${S.role === 'ADMIN' && (!l.valid || l.state === 'trial' || (l.days_left !== null && l.days_left <= 7)) ? payButton() : ''}${quickLinks()}<button class="ghost" id="rf">Refresh</button>`;
   g('rf').onclick = () => showTab('dash'); bindPay(); bindQuick();
@@ -500,7 +581,7 @@ async function renderDash() {
   clearInterval(S.poll);
   S.poll = setInterval(async () => {
     if (document.hidden || S.tab !== 'dash' || document.querySelector('.modal:not([data-exp])')) return;
-    try { const d = await call('dashboard'); if (S.tab === 'dash') { const y = window.scrollY; drawDash(d); window.scrollTo(0, y); } } catch (e) { if (e.code === 'SESSION_EXPIRED') clearInterval(S.poll); }
+    try { const d = await call('dashboard', { _quiet: true }); if (S.tab === 'dash') { const y = window.scrollY; drawDash(d); window.scrollTo(0, y); } } catch (e) { if (e.code === 'SESSION_EXPIRED') clearInterval(S.poll); }
   }, 30000);
 }
 
@@ -666,6 +747,68 @@ function deleteCompanyDialog() {
     try { await call('company_delete_request', { pin: m.querySelector('#dp').value }); m.close(); toast('Deletion requested. Attendance is now switched off for your company.'); renderCo(); }
     catch (e) { m.querySelector('#mres').innerHTML = `<div class="banner bad">${esc(e.message)}</div>`; }
   });
+}
+
+// ---------------- admin / manager month calendar + graphs (built from the existing monthly report data) ----------------
+async function renderCal() {
+  S.acm = S.acm || todayIST().slice(0, 7); S.acv = S.acv || 'cal'; S.acEmp = S.acEmp || '';
+  const d = await call('report_month', { month: S.acm }); S.acData = d; drawCal();
+}
+function drawCal() {
+  const d = S.acData, ym = d.month, today = todayIST(), thr = store.get('ontime') || '09:30', N = d.employees.length;
+  const emp = S.acEmp && d.employees.find(e => e.id === S.acEmp) ? S.acEmp : '';
+  const rowsAll = d.location || [], byEmpDay = {};
+  rowsAll.forEach(x => { const k = x.id + '|' + x.date; (byEmpDay[k] = byEmpDay[k] || []).push(x); });
+  const head = `<div class="card"><div class="mnav"><button id="pm">‹</button><b>${monthTitle(ym)}</b><button id="nm" ${ym >= today.slice(0, 7) ? 'disabled style="opacity:.35"' : ''}>›</button></div>
+    <label>Show</label><select id="ce"><option value="">All employees (${N})</option>${d.employees.map(e => `<option value="${esc(e.id)}" ${e.id === emp ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
+    <label>"On time" means IN by</label><input id="ot" type="time" value="${esc(thr)}">
+    <div class="seg"><button id="vc" class="${S.acv === 'cal' ? 'on' : ''}">📅 Calendar</button><button id="vl" class="${S.acv === 'list' ? 'on' : ''}">☰ Rows</button></div></div>`;
+  let body = '';
+  if (emp) {
+    const sess = rowsAll.filter(x => x.id === emp), days = personDays(sess), keys = Object.keys(days);
+    const half = keys.filter(k => days[k].half).length, ok = keys.length - half, ontime = keys.filter(k => String(days[k].in) <= thr).length, inloc = keys.filter(k => days[k].on === 'Yes').length, withLoc = keys.filter(k => days[k].on === 'Yes' || days[k].on === 'No').length;
+    S.acDays = days;
+    body = `<div class="card"><div class="grid"><div class="stat g"><b>${ok}</b><span>Present days</span></div><div class="stat a"><b>${half}</b><span>Half days (no OUT)</span></div><div class="stat b"><b>${keys.length ? Math.round(ontime * 100 / keys.length) + '%' : '—'}</b><span>On time</span></div><div class="stat p"><b>${withLoc ? Math.round(inloc * 100 / withLoc) + '%' : '—'}</b><span>At work location</span></div></div>
+      <div style="height:12px"></div>${S.acv === 'cal' ? calGrid(ym, personCell(days, today)) + CAL_LEGEND
+      : sess.slice().sort((p, q) => (q.date + q.in_time).localeCompare(p.date + p.in_time)).map(x => `<div class="hist"><b>${fmtDate(x.date)}</b> &nbsp; IN ${esc(x.in_time)} → ${x.out_time ? 'OUT ' + esc(x.out_time) : '<span style="color:#b7791f">no OUT · half day</span>'} ${x.in_on ? '· ' + esc(x.in_on) : ''}</div>`).join('') || '<div class="small">No attendance in this month.</div>'}</div>`;
+  } else {
+    const dows = d.dows, nd = d.days, perDay = [];
+    for (let k = 1; k <= nd; k++) { const date = ym + '-' + String(k).padStart(2, '0'); perDay.push({ date, dow: dows[k - 1], pres: 0, complete: 0, who: [] }); }
+    const per = {};
+    d.employees.forEach(e => { per[e.id] = { name: e.name, pres: 0, half: 0, on: 0, loc: 0, locN: 0 }; });
+    Object.keys(byEmpDay).forEach(key => {
+      const [id, date] = key.split('|'), l = byEmpDay[key].slice().sort((p, q) => String(p.in_time).localeCompare(String(q.in_time))), first = l[0], k = parseInt(date.slice(8, 10), 10) - 1;
+      if (!per[id] || !perDay[k]) return;
+      const closed = l.every(x => x.out_time && !x.auto_out), isOn = String(first.in_time) <= thr, hasLoc = first.in_on === 'Yes' || first.in_on === 'No';
+      perDay[k].pres++; if (closed) perDay[k].complete++; perDay[k].who.push({ id, name: per[id].name, in: first.in_time, out: closed ? l[l.length - 1].out_time : '', half: !closed && !(l.some(x => !x.out_time) && date === today), open: !closed && date === today, on: isOn, loc: first.in_on || '' });
+      per[id].pres++; if (!closed && date < today || l.some(x => x.auto_out)) per[id].half++; if (isOn) per[id].on++; if (hasLoc) { per[id].locN++; if (first.in_on === 'Yes') per[id].loc++; }
+    });
+    S.acPer = perDay;
+    const elapsed = perDay.filter(x => x.date <= today && x.dow !== 0).length, tot = perDay.reduce((a, x) => a + x.pres, 0), comp = perDay.reduce((a, x) => a + x.complete, 0);
+    const onN = Object.values(per).reduce((a, x) => a + x.on, 0), locY = Object.values(per).reduce((a, x) => a + x.loc, 0), locT = Object.values(per).reduce((a, x) => a + x.locN, 0);
+    const pct = (a, b) => b ? Math.min(100, Math.round(a * 100 / b)) : 0, ring = (v, t, c, na) => `<div class="rg"><div class="o" style="--p:${na ? 0 : v};--c:${c}"><b>${na ? '—' : v + '%'}</b></div><span>${t}</span></div>`;
+    const maxP = Math.max(1, N);
+    body = `<div class="rings">${ring(pct(tot, elapsed * N), 'Present<br>(all working days)', '#27ae60', !N || !elapsed)}${ring(pct(onN, tot), 'On time<br>(IN by ' + esc(thr) + ')', '#1565d8', !tot)}${ring(pct(locY, locT), 'IN at work<br>location', '#8e44ad', !locT)}${ring(pct(comp, tot), 'Properly punched OUT', '#f5a623', !tot)}</div>
+      <div class="card"><b>People present each day</b><div class="bars">${perDay.map(x => `<div class="${x.pres ? '' : 'z'}" style="height:${Math.max(3, Math.round(x.pres * 100 / maxP))}%" title="${x.date}: ${x.pres}"></div>`).join('')}</div><div class="bl"><span>1</span><span>${Math.ceil(nd / 2)}</span><span>${nd}</span></div></div>
+      <div class="card">${S.acv === 'cal' ? calGrid(ym, (k, date, dow) => {
+        const x = perDay[k - 1]; let cls = 'fut', txt = '';
+        if (date <= today) { if (x.pres) { const f = x.pres / maxP; cls = f >= 0.8 ? 'hi' : f >= 0.5 ? 'mid' : 'lo'; txt = `<i>${x.pres}/${N}</i>`; } else cls = dow === 0 ? 'off' : 'abs'; } else if (dow === 0) cls = 'off';
+        return `<div class="cd ${cls}${date === today ? ' today' : ''}" data-d="${date}"><b>${k}</b>${txt}${x.pres && x.complete < x.pres && date < today ? '<i>⚠</i>' : ''}</div>`; })
+        + `<div class="leg"><span style="--c:#bfe9cc">80%+ present</span><span style="--c:#e3f4e8">50-79%</span><span style="--c:#ffe9b8">under 50%</span><span style="--c:#fde6e6">nobody</span><span>⚠ = someone did not punch OUT</span></div><div class="small" style="margin-top:8px">Tap a day to see who was present, on time and at the work location.</div>`
+        : `<table class="rt"><tr><th>Name</th><th>Present</th><th>Half</th><th>On time</th><th>At site</th></tr>${d.employees.map(e => { const q = per[e.id]; return `<tr><td>${esc(q.name)}</td><td>${q.pres}</td><td>${q.half}</td><td>${q.pres ? pct(q.on, q.pres) + '%' : '—'}</td><td>${q.locN ? pct(q.loc, q.locN) + '%' : '—'}</td></tr>`; }).join('')}</table>`}</div>`;
+  }
+  $app.innerHTML = head + body + '<div class="small" style="text-align:center;margin:8px 0">"Half day" = the person did not punch OUT. Excel reports are in the Reports tab.</div>';
+  g('pm').onclick = () => { S.acm = monthShift(ym, -1); renderCal(); }; g('nm').onclick = () => { if (ym < today.slice(0, 7)) { S.acm = monthShift(ym, 1); renderCal(); } };
+  g('ce').onchange = () => { S.acEmp = g('ce').value; drawCal(); }; g('ot').onchange = () => { if (g('ot').value) store.set('ontime', g('ot').value); drawCal(); };
+  g('vc').onclick = () => { S.acv = 'cal'; drawCal(); }; g('vl').onclick = () => { S.acv = 'list'; drawCal(); };
+  $app.querySelectorAll('.cd[data-d]').forEach(c => { c.onclick = () => {
+    const date = c.dataset.d;
+    if (emp) { const x = S.acDays[date]; if (x) dayDetail(date, x, (d.employees.find(e => e.id === emp) || {}).name); return; }
+    const x = S.acPer.find(q => q.date === date); if (!x) return; const present = {}; x.who.forEach(w => { present[w.id] = 1; });
+    const absent = date <= today ? d.employees.filter(e => !present[e.id]) : [];
+    const m = modal(`<h3 style="margin:0 0 6px">${fmtDate(date)} · ${x.pres}/${N} present</h3>${x.who.map(w => `<div class="row"><span>${esc(w.name)}</span><span>${esc(w.in)}${w.out ? ' → ' + esc(w.out) : w.open ? ' · on duty' : ' · <b style="color:#b7791f">no OUT</b>'} ${w.on ? '⏱' : ''}${w.loc === 'Yes' ? '📍' : w.loc === 'No' ? '❗' : ''}</span></div>`).join('') || '<div class="small">Nobody marked attendance.</div>'}
+      ${absent.length ? `<div class="sec">Absent (${absent.length})</div><div class="small">${absent.map(e => esc(e.name)).join(', ')}</div>` : ''}<div class="small" style="margin-top:8px">⏱ on time · 📍 at work location · ❗ outside location</div><button class="ghost" id="dx">Close</button>`);
+    m.querySelector('#dx').onclick = () => m.close(); }; });
 }
 
 // ---------------- owner console ----------------
